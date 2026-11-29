@@ -106,6 +106,11 @@ in
   cplan = "claude --plan";
   cx = "claude --dangerously-skip-permissions";
   cv = "claude --verbose";
+  # Claude Code against the local llama.cpp server. The wrapper in
+  # tools/claude.nix owns the base URL, credential and model names so they
+  # cannot drift from the server's; these are only the shorthands.
+  cl = "claude-local";
+  clx = "claude-local --dangerously-skip-permissions";
 
   # Website (Brain -> Quartz)
   brain-dry = "~/Documents/GitHub/briancorbinxyz.github.io/sync-content.sh --dry-run";

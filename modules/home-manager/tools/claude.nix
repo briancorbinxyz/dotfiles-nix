@@ -28,8 +28,72 @@
 # symlinks: Claude Code only ever reads those, so read-only is correct.
 let
   declaredSettings = ../../../dotfiles/.claude/settings.json;
+
+  llama = config.nominix.llama;
+
+  # Claude Code pointed at the local llama.cpp server instead of the Anthropic
+  # API. llama-server implements /v1/messages itself — verified against b10809,
+  # where streaming, tool_use and count_tokens all answer in Anthropic shape —
+  # so no translation proxy is needed, only a different base URL and credential.
+  #
+  # A wrapper rather than a shellAliases entry: seven exports inline are
+  # unreadable, aliases.nix never binds `config` so it cannot read these values
+  # anyway, and a real binary also works from fish, scripts and non-interactive
+  # shells. Values come from nominix.llama so the server and this client cannot
+  # drift (tools/opencode.nix explains the same choice).
+  claudeLocal = pkgs.writeShellApplication {
+    name = "claude-local";
+    runtimeInputs = [ pkgs.coreutils ];
+    text = ''
+      if ! command -v claude > /dev/null 2>&1; then
+        echo "claude-local: claude is not on PATH (macOS: the claude-code cask)" >&2
+        exit 1
+      fi
+
+      # Prefer the exported key — clients put it in ~/.config/nominix/env, which
+      # zsh sources — and fall back to the key file so this also works when run
+      # on the server host itself.
+      key="''${LLAMA_API_KEY:-}"
+      if [ -z "$key" ] && [ -r "${llama.apiKeyFile}" ]; then
+        key="$(head -n 1 "${llama.apiKeyFile}")"
+      fi
+      if [ -z "$key" ]; then
+        echo "claude-local: no LLAMA_API_KEY and no key at ${llama.apiKeyFile}; see README" >&2
+      fi
+
+      # ANTHROPIC_AUTH_TOKEN, not ANTHROPIC_API_KEY: the former is sent as
+      # "Authorization: Bearer", which is what llama-server's --api-key-file
+      # checks. It also outranks any OAuth profile on disk, so a subscription
+      # login on this machine is left untouched and simply unused here.
+      export ANTHROPIC_BASE_URL="http://${llama.clientHost}:${toString llama.port}"
+      export ANTHROPIC_AUTH_TOKEN="$key"
+
+      # One served model fills every slot. Claude Code chooses a Haiku-class
+      # model for background work (conversation titles, summaries) independently
+      # of the main model, and would otherwise ask for a name this server does
+      # not serve. The OPUS/SONNET slots keep /model from doing the same.
+      export ANTHROPIC_MODEL="${llama.alias}"
+      export ANTHROPIC_DEFAULT_OPUS_MODEL="${llama.alias}"
+      export ANTHROPIC_DEFAULT_SONNET_MODEL="${llama.alias}"
+      export ANTHROPIC_DEFAULT_HAIKU_MODEL="${llama.alias}"
+      export ANTHROPIC_SMALL_FAST_MODEL="${llama.alias}"
+
+      # Claude Code does not know this model, so it would assume a 200k window —
+      # larger than the server's -c, which is the dangerous direction: auto-compact
+      # would hold off past the point llama-server can still accept the prompt.
+      # Taken from nominix.llama.contextSize so the two cannot disagree.
+      export CLAUDE_CODE_MAX_CONTEXT_TOKENS=${toString llama.contextSize}
+
+      # Nothing on this path should reach Anthropic.
+      export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+
+      exec claude "$@"
+    '';
+  };
 in
 {
+  home.packages = [ claudeLocal ];
+
   home.file.".claude/statusline-command.sh" = {
     source = ../../../dotfiles/.claude/statusline-command.sh;
     executable = true;

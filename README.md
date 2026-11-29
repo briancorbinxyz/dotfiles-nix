@@ -193,6 +193,24 @@ echo 'export LLAMA_API_KEY=<paste from `llama-key`>' >> ~/.config/nominix/env
 
 An unset variable resolves to an empty string rather than an error, so a machine without the key still starts opencode normally — the provider just fails to authenticate. The first run also installs `@ai-sdk/openai-compatible` into `~/.config/opencode/node_modules`, which needs network once.
 
+#### From Claude Code
+
+`llama-server` implements Anthropic's `/v1/messages` natively — streaming, `tool_use` and `count_tokens` all answer in Anthropic shape — so Claude Code talks to it directly, with no translation proxy.
+
+`modules/home-manager/tools/claude.nix` builds a `claude-local` wrapper that sets the base URL, credential, model names and context window from `nominix.llama`, then `exec`s whatever `claude` is on `PATH`. Aliases: `cl`, and `clx` for `--dangerously-skip-permissions`. Plain `claude` is untouched and still uses the hosted API.
+
+```bash
+cl                     # interactive, against llama-5090
+cl -p 'explain this'   # one-shot
+```
+
+Worth knowing:
+
+- **It reuses `LLAMA_API_KEY`** (set up as above), falling back to `~/.config/nominix/llama-api-key` so it also works on the server host. The wrapper warns but still starts when neither is present.
+- **`ANTHROPIC_AUTH_TOKEN`, not `ANTHROPIC_API_KEY`** — it is sent as `Authorization: Bearer`, which is what `--api-key-file` checks. It outranks a stored claude.ai login, so the subscription session is left intact and simply unused here; Claude Code prints a one-line notice that connectors are disabled because of it.
+- **The context window is pinned** to `nominix.llama.contextSize`. Claude Code does not recognise the model name and would otherwise assume 200k — more than the server's `-c`, so auto-compact would hold off past the point `llama-server` can accept the prompt. It still logs a harmless `unrecognized_model` line.
+- **Expect it to be slow and token-hungry.** Qwen3.6 is a reasoning model: a single trivial tool call cost ~830 output tokens of thinking. Claude Code is tool-driven throughout, so every step pays that overhead, and the first request after idle also waits for the model to wake.
+
 ## Structure
 
 ```
