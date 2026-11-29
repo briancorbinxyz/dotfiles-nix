@@ -87,11 +87,39 @@
     onActivation = {
       autoUpdate = false;
       cleanup = "none";
+
+      # Without this, nix-darwin passes --no-upgrade to `brew bundle` and an
+      # already-installed formula never moves again: the brews list becomes a
+      # floor rather than a version. That is nix-darwin's default so that
+      # repeated `darwin-rebuild switch` runs are idempotent — which is the
+      # trade-off being accepted here. Rebuilds can now change installed
+      # versions, so a rebuild is no longer a no-op.
+      #
+      # Note this upgrades against the local formula index, which autoUpdate =
+      # false above deliberately does not refresh; `brew update` is what pulls
+      # newer definitions in.
+      upgrade = true;
     };
 
-    taps = [ ];
+    # homebrew-core dropped terraform when HashiCorp relicensed it to BUSL-1.1,
+    # so it comes from HashiCorp's own tap (official prebuilt binaries from
+    # releases.hashicorp.com, darwin_arm64 included).
+    #
+    # Homebrew refuses to load formulae from a non-official tap until they are
+    # trusted. No manual `brew trust` is needed here: nix-darwin stamps every
+    # brew it emits with `trusted: true`, and that attribute *grants* trust
+    # rather than asserting it — brew bundle records the formula in
+    # ~/.config/homebrew/trust.json on first install (the formula alone, not the
+    # whole tap). Worth knowing before adding any less reputable tap below.
+    taps = [ "hashicorp/tap" ];
 
-    # CLI tools that work better via Homebrew on macOS
+    # CLI tools that work better via Homebrew on macOS.
+    #
+    # No "rust" here on purpose. It pinned rustc at 1.94.0 (installed 2026-03)
+    # while shadowing the rustup install in ~/.cargo, which carries a current
+    # stable plus nightly and pinned toolchains. Rust now comes from rustup on
+    # both platforms — see home.sessionPath in modules/home-manager/default.nix,
+    # and packages/linux.nix, which gets rustup from Nix.
     brews = [
       "asdf"
       "awscli"
@@ -101,8 +129,8 @@
       "pixi"
       "podman"
       "pyenv"
-      "rust"
-      "terraform"
+      # Tap-qualified, kept in terraform's alphabetical slot; see taps above.
+      "hashicorp/tap/terraform"
     ];
 
     # GUI applications

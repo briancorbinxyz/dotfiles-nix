@@ -240,8 +240,14 @@ dotfiles-nix/
 
 ### Via Homebrew (macOS only)
 - GUI apps: Alacritty, Ghostty, Podman Desktop, Rancher Desktop, VS Code, Obsidian, etc.
-- CLI tools: asdf, gemini-cli, mas, node, pixi, pyenv, rust, terraform
+- CLI tools: asdf, gemini-cli, mas, node, pixi, pyenv, terraform
 - Fonts: MesloLGS Nerd Font
+
+Terraform comes from `hashicorp/tap`, not homebrew-core, which dropped it over the BUSL-1.1 relicence. Homebrew will not load formulae from a non-official tap until they are trusted, but nix-darwin stamps `trusted: true` on every brew it generates and that attribute *grants* trust — `brew bundle` records the formula in `~/.config/homebrew/trust.json` on first install, so no manual `brew trust` step is needed. It trusts the single formula, not the whole tap.
+
+`onActivation.upgrade = true`, so a rebuild upgrades already-installed formulae instead of only adding missing ones. nix-darwin defaults it to `false` to keep repeated `darwin-rebuild switch` runs idempotent, and that is the trade-off accepted here: the Nix side stays reproducible, but the Homebrew layer becomes time-dependent. Upgrades resolve against the local formula index, which `autoUpdate = false` does not refresh — `brew update` pulls newer definitions in.
+
+Rust is not in that list. Both platforms use **rustup**: from Nix on Linux, and from `rustup-init` on macOS. `home.sessionPath` puts `~/.cargo/bin` on `PATH` so the toolchain shims resolve. The Homebrew `rust` formula used to shadow it, pinned at whatever version was first installed.
 
 ### Dotfiles (managed via home-manager)
 - Zsh with oh-my-zsh and powerlevel10k
