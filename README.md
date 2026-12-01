@@ -234,6 +234,30 @@ lake build
 
 Editing is `dotfiles/nvim/lua/plugins/lean.lua` (lean.nvim), lazy-loaded on the `lean` filetype, which Neovim detects natively. The LSP is `lean --server` from the project's own toolchain, so there is no language server to install separately. The infoview showing goal state at the cursor opens automatically, and `\`-abbreviations expand to the unicode Mathlib is written in (`\to`, `\forall`, `\alpha`). VS Code is also installed and has Lean's most mature support, if an interactive session ever wants it.
 
+### TLA+
+
+`modules/home-manager/tools/tlaplus.nix` installs `tlaplus18` (the 1.8 tools on JDK 21; plain `tlaplus` is still 1.7.4 on JDK 8) and `tlafmt`. Each command is a wrapper around `tla2tools.jar` with its JDK baked in, so no Java needs to be on `PATH`:
+
+| Command | What it does |
+|---|---|
+| `tlc` | Explicit-state model checker |
+| `tlasany` | Parser and semantic checker (SANY) |
+| `pcal` | PlusCal → TLA+ translator |
+| `tlatex` | LaTeX pretty-printer |
+| `tlarepl` | REPL for evaluating TLA+ expressions |
+| `tlafmt` | Spec formatter |
+
+Checking a spec, with its model in `Spec.cfg` (`INIT`, `NEXT`, `INVARIANT` …):
+
+```bash
+pcal Spec.tla             # only if it contains a PlusCal algorithm
+tlc -workers auto Spec.tla
+```
+
+TLC writes a `states/` directory next to the spec; pass `-metadir` to put it elsewhere.
+
+In Neovim, `*.tla` gets tree-sitter highlighting and `tlafmt` formatting on save (`dotfiles/nvim/lua/plugins/tlaplus.lua`). There is no TLA+ language server. For an IDE, the VS Code extension `tlaplus.vscode-ide` bundles its own tools and replaces the TLA+ Toolbox, whose nixpkgs package is Linux-only. TLAPS (the proof system) and Apalache are not in nixpkgs.
+
 ## Structure
 
 ```

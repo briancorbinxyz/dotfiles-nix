@@ -16,6 +16,7 @@
     ./fzf.nix
     ./gradle.nix
     ./lean.nix
+    ./tlaplus.nix
     ./llama.nix
     ./opencode.nix
     ./fnm.nix
