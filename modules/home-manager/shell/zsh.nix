@@ -253,10 +253,9 @@ in
             eval "$(pyenv init -)"
           fi
 
-          # asdf
-          if [ -f "$(brew --prefix asdf)/libexec/asdf.sh" ]; then
-            . "$(brew --prefix asdf)/libexec/asdf.sh"
-          fi
+          # asdf (0.16+ is a Go binary with no asdf.sh to source — the shims
+          # directory on PATH is the whole integration)
+          export PATH="''${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"
 
           # Conda (if installed)
           __conda_setup="$('/opt/homebrew/Caskroom/miniconda/base/bin/conda' 'shell.zsh' 'hook' 2> /dev/null)"
