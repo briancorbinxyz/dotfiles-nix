@@ -211,6 +211,29 @@ Worth knowing:
 - **The context window is pinned** to `nominix.llama.contextSize`. Claude Code does not recognise the model name and would otherwise assume 200k — more than the server's `-c`, so auto-compact would hold off past the point `llama-server` can accept the prompt. It still logs a harmless `unrecognized_model` line.
 - **Expect it to be slow and token-hungry.** Qwen3.6 is a reasoning model: a single trivial tool call cost ~830 output tokens of thinking. Claude Code is tool-driven throughout, so every step pays that overhead, and the first request after idle also waits for the model to wake.
 
+### Lean 4
+
+`modules/home-manager/tools/lean.nix` installs **elan**, Lean's toolchain multiplexer, rather than nixpkgs' `lean4`. A Lean project pins its exact compiler in a `lean-toolchain` file and Mathlib tracks Lean releases closely, so a single Nix-pinned compiler would break any project wanting a different one; elan reads that file and fetches what it names. Same reasoning as rustup above.
+
+No `PATH` entry is needed, unlike rustup: nixpkgs' elan ships `lean`, `lake`, `leanc`, `leanchecker`, `leanmake` and `leanpkg` as symlinks to the elan binary, which dispatches to the active toolchain. `~/.elan` only holds downloaded toolchains.
+
+Install a toolchain once per machine — until then the shims warn that `~/.elan/toolchains` cannot be canonicalized:
+
+```bash
+elan default stable       # or just open a project with a lean-toolchain file
+```
+
+Starting a project, with Mathlib:
+
+```bash
+lake new myproof math       # the math template wires up Mathlib; `lake new --help` lists the rest
+cd myproof
+lake exe cache get          # prebuilt oleans, several GB — building Mathlib locally takes hours
+lake build
+```
+
+Editing is `dotfiles/nvim/lua/plugins/lean.lua` (lean.nvim), lazy-loaded on the `lean` filetype, which Neovim detects natively. The LSP is `lean --server` from the project's own toolchain, so there is no language server to install separately. The infoview showing goal state at the cursor opens automatically, and `\`-abbreviations expand to the unicode Mathlib is written in (`\to`, `\forall`, `\alpha`). VS Code is also installed and has Lean's most mature support, if an interactive session ever wants it.
+
 ## Structure
 
 ```

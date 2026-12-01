@@ -15,6 +15,7 @@
     ./direnv.nix
     ./fzf.nix
     ./gradle.nix
+    ./lean.nix
     ./llama.nix
     ./opencode.nix
     ./fnm.nix
