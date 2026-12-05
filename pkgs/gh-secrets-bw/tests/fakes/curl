@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# A stand-in for curl and the keyservers: lookups answer $FAKE/keyserver-code (200 by default),
+# uploads succeed. Every call's URL goes to $FAKE/curl.log; stdin is read and dropped.
+set -euo pipefail
+url='' out='' write='' posting=''
+while (($#)); do
+  case $1 in
+  --output | -o)
+    out=$2
+    shift 2
+    ;;
+  --write-out | -w)
+    write=$2
+    shift 2
+    ;;
+  --data-urlencode | --data-binary | -d)
+    posting=1
+    shift 2
+    ;;
+  -H | --max-time)
+    shift 2
+    ;;
+  http*)
+    url=$1
+    shift
+    ;;
+  *) shift ;;
+  esac
+done
+printf '%s\n' "$url" >>"$FAKE/curl.log"
+code=200
+[[ -n $posting ]] && cat >/dev/null
+[[ -z $posting && -f $FAKE/keyserver-code ]] && code=$(cat "$FAKE/keyserver-code")
+body='{}'
+[[ $url == */vks/v1/upload ]] && body='{"token":"upload-token","key_fpr":"X","status":{}}'
+if [[ -n $out ]]; then
+  [[ $out == /dev/null ]] || printf '%s' "$body" >"$out"
+else
+  printf '%s' "$body"
+fi
+[[ -z $write ]] || printf '%s' "$code"
+exit 0

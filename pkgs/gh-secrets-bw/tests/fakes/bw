@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# A stand-in for Bitwarden's CLI, from files in $FAKE/bw: status.json, folders.json, items.json.
+# Every call's arguments go to $FAKE/calls.log as "bw ARGS".
+set -euo pipefail
+state=$FAKE/bw
+printf 'bw %s\n' "$*" >>"$FAKE/calls.log"
+[[ ${1:-} == --nointeraction ]] && shift
+
+case "${1:-} ${2:-}" in
+"status "*)
+  cat "$state/status.json"
+  ;;
+"sync "*)
+  [[ ! -e $state/sync-fails ]] || {
+    echo "sync failed" >&2
+    exit 1
+  }
+  echo "Syncing complete."
+  ;;
+"list folders")
+  # --search NAME
+  jq -c --arg s "${4:-}" '[.[] | select(.name | contains($s))]' "$state/folders.json"
+  ;;
+"list items")
+  # --folderid ID
+  jq -c --arg f "${4:-}" '[.[] | select(.folderId == $f)]' "$state/items.json"
+  ;;
+"generate "*)
+  cat "$state/generate"
+  ;;
+"get template")
+  case $3 in
+  folder) echo '{"name":"Folder name"}' ;;
+  item) echo '{"type":1,"name":"Item name","notes":"","fields":[],"login":null}' ;;
+  esac
+  ;;
+"encode "*)
+  base64 | tr -d '\n'
+  ;;
+"create folder")
+  json=$(base64 -d)
+  id="folder-$RANDOM"
+  jq -c --arg id "$id" --argjson f "$json" '. + [$f + {id: $id}]' "$state/folders.json" >"$state/folders.new"
+  mv "$state/folders.new" "$state/folders.json"
+  jq -cn --arg id "$id" --argjson f "$json" '$f + {id: $id}'
+  ;;
+"create item")
+  json=$(base64 -d)
+  [[ ! -e $state/create-fails ]] || {
+    echo "create failed" >&2
+    exit 1
+  }
+  id="item-$RANDOM"
+  jq -c --arg id "$id" --argjson i "$json" \
+    '. + [$i + {id: $id, revisionDate: "2026-01-01T00:00:00.000Z"}]' "$state/items.json" >"$state/items.new"
+  mv "$state/items.new" "$state/items.json"
+  jq -c --arg id "$id" '.[] | select(.id == $id)' "$state/items.json"
+  ;;
+"get item")
+  jq -c --arg id "$3" '.[] | select(.id == $id)' "$state/items.json"
+  ;;
+*)
+  echo "fake bw: unknown command: $*" >&2
+  exit 64
+  ;;
+esac
