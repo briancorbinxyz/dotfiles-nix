@@ -25,7 +25,7 @@
 #
 # Bitwarden: `bw login` once, then `export BW_SESSION="$(bw unlock --raw)"` in the shell that
 # runs this. Settings, each overridden by its flag: GH_SECRETS_BW_NAME and GH_SECRETS_BW_EMAIL,
-# the signing key's user id; GH_SECRETS_BW_FOLDER, the Bitwarden folder ("Release secrets"),
+# the signing key's user id; GH_SECRETS_BW_FOLDER, the Bitwarden folder ("release.secrets"),
 # which a manifest's `folder:` overrides.
 # jq programs are single-quoted on purpose: their $names are jq's, not the shell's.
 # shellcheck disable=SC2016
@@ -34,7 +34,7 @@ set -euo pipefail
 readonly PROG=gh-secrets-bw
 readonly KEY_ALGO=rsa4096 # README.md: Central documents RSA; ed25519 is unconfirmed there
 readonly KEY_EXPIRY=3y
-readonly DEFAULT_FOLDER=${GH_SECRETS_BW_FOLDER:-Release secrets}
+readonly DEFAULT_FOLDER=${GH_SECRETS_BW_FOLDER:-release.secrets}
 readonly KEY_HEADER="-----BEGIN PGP PRIVATE KEY BLOCK-----"
 readonly KEY_FOOTER="-----END PGP PRIVATE KEY BLOCK-----"
 # Short, as gpg-agent's socket must fit in 104 bytes on macOS.
@@ -678,6 +678,7 @@ run_check() {
   load_manifest || return 1
   FOLDER=$(manifest --arg d "$DEFAULT_FOLDER" ".folder // \$d")
   load_items "$FOLDER" || return 1
+  check_names
   while read -r env; do
     say "$env:"
     # Keys first, as the id and passphrase are checked against them.
@@ -702,6 +703,23 @@ run_check() {
     compare_secrets "$env"
   done < <(envs_of)
   ((PROBLEMS == 0))
+}
+
+# Names in Bitwarden are lower case and dot separated (release.secrets, maven.central.token), as
+# keygen names keys (<project>.signing.key). Others still work, with a warning.
+readonly NAME_RE='^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)*$'
+dotted() { [[ $1 =~ $NAME_RE ]]; }
+dotted_like() { printf '%s' "${1,,}" | tr -s ' _' '..'; }
+check_names() {
+  local name
+  dotted "$FOLDER" ||
+    warn "folder \"$FOLDER\": not lower case and dot separated" \
+      "rename it \"$(dotted_like "$FOLDER")\" in Bitwarden, and the manifest's folder: to match"
+  while IFS= read -r name; do
+    dotted "$name" ||
+      warn "item \"$name\": not lower case and dot separated" \
+        "rename it \"$(dotted_like "$name")\" in Bitwarden, and in the manifest to match"
+  done < <(manifest '[.environments[].secrets[].item] | unique[]')
 }
 
 cmd_check() {
@@ -1003,7 +1021,7 @@ cmd_keygen() {
     die "the name or address has quote marks in it ($who <$email>): a key's user id is public for good, so fix the setting first"
   key_folder "$repo" "$folder"
   folder=$KEY_FOLDER
-  local item="$project signing key" uid="$who ($project release signing) <$email>"
+  local item="$project.signing.key" uid="$who ($project release signing) <$email>"
   say "A signing key for $project: $uid"
   key_item_slot "$item" "$folder"
 
@@ -1077,7 +1095,7 @@ cmd_import_key() {
   fpr=${fpr^^}
   [[ $fpr =~ ^[0-9A-F]{40}$ ]] ||
     die "give the key's whole fingerprint, 40 hex digits (gpg --list-secret-keys shows it)"
-  local item="$project signing key" listing
+  local item="$project.signing.key" listing
   listing=$(env -u BW_SESSION gpg --batch --with-colons --list-secret-keys "$fpr" 2>/dev/null) ||
     die "your keyring has no secret key $fpr"
   [[ $(grep -c '^sec:' <<<"$listing") == 1 &&
@@ -1160,7 +1178,7 @@ cmd_send_key() {
   valid_project "$project" || die "$project isn't a project name"
   key_folder "$repo" "$folder"
   folder=$KEY_FOLDER
-  item="$project signing key"
+  item="$project.signing.key"
   FOLDER=$folder
   bw_ready || exit 1
   load_items "$folder" || exit 1
@@ -1187,7 +1205,7 @@ cmd_keyserver() {
 }
 
 # revoke: the project's key, revoked with the certificate keygen saved, sent to both keyservers;
-# then its item is renamed "... (revoked DATE)", kept as a record, so keygen can make the next.
+# then its item is renamed "<item>.revoked.DATE", kept as a record, so keygen can make the next.
 # Revoking can't be undone, so it asks for the key's short id first (or --yes, without a terminal).
 cmd_revoke() {
   need_tools bw gpg gpgconf jq curl
@@ -1215,7 +1233,7 @@ cmd_revoke() {
   valid_project "$project" || die "$project isn't a project name"
   key_folder "$repo" "$folder"
   folder=$KEY_FOLDER
-  local item="$project signing key" armored fpr revocation id
+  local item="$project.signing.key" armored fpr revocation id
   FOLDER=$folder
   bw_ready || exit 1
   load_items "$folder" || exit 1
@@ -1259,7 +1277,7 @@ cmd_revoke() {
 
   local stamp renamed edited
   stamp=$(date +%F)
-  renamed="$item (revoked $stamp)"
+  renamed="$item.revoked.$stamp"
   capture edited bw_rename_item "$id" "$renamed" ||
     die "revoked, but Bitwarden didn't rename \"$item\": rename it to \"$renamed\" by hand before keygen"
   [[ $(printf '%s' "$edited" | jq -r '.name // ""') == "$renamed" ]] ||

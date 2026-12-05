@@ -47,19 +47,19 @@ setup_fakes() {
 
   # Bitwarden: unlocked, one folder, the three items.
   echo '{"status":"unlocked","lastSync":"2026-01-01T00:00:00.000Z"}' >"$FAKE/bw/status.json"
-  echo '[{"id":"folder-1","name":"Example releases"}]' >"$FAKE/bw/folders.json"
+  echo '[{"id":"folder-1","name":"example.releases"}]' >"$FAKE/bw/folders.json"
   printf 'GeneratedPassphrase0123456789abcdefABCDE' >"$FAKE/bw/generate"
   jq -n --rawfile key "$BATS_FILE_TMPDIR/key.asc" --rawfile rev "$BATS_FILE_TMPDIR/rev" --arg pass "$PASS" --arg fpr "$FIXTURE_FPR" \
     --arg short "$FIXTURE_SHORT" --arg cu "$CENTRAL_USER" --arg cp "$CENTRAL_PASS" \
     --arg pk "$PORTAL_KEY" --arg ps "$PORTAL_SECRET" '
     def f($n; $v): {name: $n, value: $v, type: 1};
-    [ { id: "i1", folderId: "folder-1", type: 2, name: "example signing key",
+    [ { id: "i1", folderId: "folder-1", type: 2, name: "example.signing.key",
         notes: ($key | rtrimstr("\n")), revisionDate: "2026-01-01T00:00:00.000Z",
         fields: [f("passphrase"; $pass), f("fingerprint"; $fpr), f("short-id"; $short),
           f("revocation"; $rev | rtrimstr("\n"))] },
-      { id: "i2", folderId: "folder-1", type: 2, name: "Central token",
+      { id: "i2", folderId: "folder-1", type: 2, name: "central.token",
         revisionDate: "2026-01-01T00:00:00.000Z", fields: [f("username"; $cu), f("password"; $cp)] },
-      { id: "i3", folderId: "folder-1", type: 2, name: "Plugin portal key",
+      { id: "i3", folderId: "folder-1", type: 2, name: "plugin.portal.key",
         revisionDate: "2026-01-01T00:00:00.000Z", fields: [f("key"; $pk), f("secret"; $ps)] } ]' \
     >"$FAKE/bw/items.json"
 
@@ -75,7 +75,7 @@ make_repo() {
   cat >"$dir/secrets.yml" <<EOF
 # names and Bitwarden references only
 repo: $repo
-folder: Example releases
+folder: example.releases
 check-workflow:
   file: secrets-check.yml
   tag: v0-secrets-check
@@ -83,18 +83,18 @@ environments:
   stage:
     tags: "v*"
     secrets:
-      SIGNING_KEY: { item: $project signing key, field: notes, check: pgp-key }
-      SIGNING_KEY_ID: { item: $project signing key, field: short-id, check: key-id, key: SIGNING_KEY }
-      SIGNING_KEY_PASSWORD: { item: $project signing key, field: passphrase, check: unlocks-key, key: SIGNING_KEY }
-      CENTRAL_USERNAME: { item: Central token, field: username, check: token }
-      CENTRAL_PASSWORD: { item: Central token, field: password, check: token }
+      SIGNING_KEY: { item: $project.signing.key, field: notes, check: pgp-key }
+      SIGNING_KEY_ID: { item: $project.signing.key, field: short-id, check: key-id, key: SIGNING_KEY }
+      SIGNING_KEY_PASSWORD: { item: $project.signing.key, field: passphrase, check: unlocks-key, key: SIGNING_KEY }
+      CENTRAL_USERNAME: { item: central.token, field: username, check: token }
+      CENTRAL_PASSWORD: { item: central.token, field: password, check: token }
   release:
     required-reviewer: true
     secrets:
-      CENTRAL_USERNAME: { item: Central token, field: username, check: token }
-      CENTRAL_PASSWORD: { item: Central token, field: password, check: token }
-      PORTAL_KEY: { item: Plugin portal key, field: key, check: token }
-      PORTAL_SECRET: { item: Plugin portal key, field: secret, check: token }
+      CENTRAL_USERNAME: { item: central.token, field: username, check: token }
+      CENTRAL_PASSWORD: { item: central.token, field: password, check: token }
+      PORTAL_KEY: { item: plugin.portal.key, field: key, check: token }
+      PORTAL_SECRET: { item: plugin.portal.key, field: secret, check: token }
 EOF
   local policy='{"protected_branches":false,"custom_branch_policies":true}'
   jq -n --argjson p "$policy" '{name: "stage", deployment_branch_policy: $p, protection_rules: [{type: "branch_policy"}]}' >"$dir/env/stage.json"
