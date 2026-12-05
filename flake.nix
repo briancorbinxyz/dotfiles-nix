@@ -170,6 +170,16 @@
         ];
       };
 
+      # Packages that stand alone, each taking only pkgs.
+      packages = forAllSystems (system: {
+        gh-secrets-bw = import ./pkgs/gh-secrets-bw { pkgs = pkgsFor system; };
+      });
+
+      # `nix flake check` runs each package's tests.
+      checks = forAllSystems (system: {
+        gh-secrets-bw = self.packages.${system}.gh-secrets-bw.tests;
+      });
+
       # Dev shells for all systems
       devShells = forAllSystems (
         system:

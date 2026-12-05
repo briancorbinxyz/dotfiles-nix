@@ -81,6 +81,10 @@
     };
   };
 
+  # GitHub Actions release secrets from Bitwarden (pkgs/gh-secrets-bw): off unless a host
+  # turns it on. Its key identity defaults to the persona's name and email.
+  home-manager.users.${user.name}.nominix.gh-secrets-bw.enable = true;
+
   # Homebrew integration (for GUI apps and tools better via Homebrew)
   homebrew = {
     enable = true;

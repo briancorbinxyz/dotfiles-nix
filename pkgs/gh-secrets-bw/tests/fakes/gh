@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# A stand-in for GitHub's CLI, from files in $FAKE/gh/<owner>/<name>/:
+#   repo.json                 GET repos/R
+#   secrets.yml               the manifest, GET repos/R/contents/.github/secrets.yml
+#   env/<env>.json            an environment (absent: 404)
+#   policies/<env>.json       its deployment branch policies
+#   secrets/<env>/<NAME>      a secret's value, as `gh secret set` read it from stdin
+#   secrets/<env>/<NAME>.at   its updatedAt
+#   workflows/<file>          a workflow that exists
+#   run-fails                 present: the dispatched run fails
+# Every call's arguments go to $FAKE/calls.log as "gh ARGS"; its stdin never does.
+set -euo pipefail
+printf 'gh %s\n' "$*" >>"$FAKE/calls.log"
+[[ -z ${BW_SESSION:-} ]] || {
+  echo "fake gh: BW_SESSION reached gh" >&2
+  exit 71
+}
+[[ -z ${GH_REPO:-} ]] || {
+  echo "fake gh: GH_REPO reached gh" >&2
+  exit 70
+}
+
+not_found() {
+  echo "gh: Not Found (HTTP 404)" >&2
+  exit 1
+}
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+cmd=$1
+shift
+case $cmd in
+api)
+  method=GET path='' input=''
+  while (($#)); do
+    case $1 in
+    -X)
+      method=$2
+      shift 2
+      ;;
+    -H)
+      shift 2
+      ;;
+    --input)
+      input=$(cat)
+      shift 2
+      ;;
+    *)
+      path=$1
+      shift
+      ;;
+    esac
+  done
+  if [[ $path == user ]]; then
+    echo '{"login":"example-owner","id":4242}'
+    exit 0
+  fi
+  [[ $path =~ ^repos/([^/]+/[^/?]+)(/([^?]*))?(\?(.*))?$ ]] || {
+    echo "fake gh: unexpected path $path" >&2
+    exit 64
+  }
+  repo=${BASH_REMATCH[1]} rest=${BASH_REMATCH[3]}
+  dir=$FAKE/gh/$repo
+  [[ -d $dir ]] || not_found
+  case "$method $rest" in
+  "GET ") cat "$dir/repo.json" ;;
+  "GET contents/.github/secrets.yml")
+    [[ -f $dir/secrets.yml ]] || not_found
+    cat "$dir/secrets.yml"
+    ;;
+  "GET environments/"*/deployment-branch-policies)
+    env=${rest#environments/}
+    env=${env%%/*}
+    [[ -f $dir/env/$env.json ]] || not_found
+    if [[ -f $dir/policies/$env.json ]]; then cat "$dir/policies/$env.json"; else echo '{"branch_policies":[]}'; fi
+    ;;
+  "POST environments/"*/deployment-branch-policies)
+    env=${rest#environments/}
+    env=${env%%/*}
+    mkdir -p "$dir/policies"
+    [[ -f $dir/policies/$env.json ]] || echo '{"branch_policies":[]}' >"$dir/policies/$env.json"
+    jq -c --argjson p "$input" '.branch_policies += [$p + {id: (.branch_policies | length + 1)}]' \
+      "$dir/policies/$env.json" >"$dir/policies/$env.new"
+    mv "$dir/policies/$env.new" "$dir/policies/$env.json"
+    ;;
+  "GET environments/"*)
+    env=${rest#environments/}
+    [[ -f $dir/env/$env.json ]] || not_found
+    cat "$dir/env/$env.json"
+    ;;
+  "PUT environments/"*)
+    env=${rest#environments/}
+    mkdir -p "$dir/env"
+    old='{"name":"'$env'","protection_rules":[]}'
+    [[ -f $dir/env/$env.json ]] && old=$(cat "$dir/env/$env.json")
+    jq -c --argjson in "$input" '
+      .deployment_branch_policy = $in.deployment_branch_policy
+      | if $in.reviewers then .protection_rules += [{type: "required_reviewers",
+          reviewers: [$in.reviewers[] | {type: .type, reviewer: {id: .id}}]}] else . end' \
+      <<<"$old" >"$dir/env/$env.json"
+    ;;
+  "GET actions/workflows/"*)
+    [[ -f $dir/workflows/${rest#actions/workflows/} ]] || not_found
+    echo '{"state":"active"}'
+    ;;
+  "GET commits/HEAD") echo '{"sha":"0123456789abcdef0123456789abcdef01234567"}' ;;
+  "POST git/refs")
+    touch "$dir/tag"
+    echo '{}'
+    ;;
+  "DELETE git/refs/tags/"*)
+    [[ -f $dir/tag ]] || not_found
+    rm -f "$dir/tag"
+    ;;
+  *)
+    echo "fake gh: unexpected $method $path" >&2
+    exit 64
+    ;;
+  esac
+  ;;
+secret)
+  sub=$1
+  shift
+  name='' env='' repo=''
+  while (($#)); do
+    case $1 in
+    --env)
+      env=$2
+      shift 2
+      ;;
+    --repo)
+      repo=$2
+      shift 2
+      ;;
+    --json)
+      shift 2
+      ;;
+    --body | -b)
+      echo "fake gh: a value on the command line" >&2
+      exit 65
+      ;;
+    *)
+      name=$1
+      shift
+      ;;
+    esac
+  done
+  [[ -n $repo && -n $env ]] || {
+    echo "fake gh: secret without --repo and --env" >&2
+    exit 66
+  }
+  dir=$FAKE/gh/$repo/secrets/$env
+  case $sub in
+  list)
+    mkdir -p "$dir"
+    for f in "$dir"/*.at; do
+      [[ -e $f ]] || continue
+      jq -cn --arg n "$(basename "$f" .at)" --arg t "$(cat "$f")" '{name: $n, updatedAt: $t}'
+    done | jq -cs .
+    ;;
+  set)
+    mkdir -p "$dir"
+    cat >"$dir/$name"
+    now >"$dir/$name.at"
+    printf 'set %s %s %s\n' "$repo" "$env" "$name" >>"$FAKE/sets.log"
+    ;;
+  esac
+  ;;
+workflow)
+  # run FILE --repo R --ref TAG
+  printf '%s\n' "$*" >>"$FAKE/dispatched.log"
+  ;;
+run)
+  sub=$1
+  shift
+  repo=
+  args=("$@")
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    [[ ${args[i]} == --repo ]] && repo=${args[i + 1]}
+  done
+  case $sub in
+  list)
+    if [[ -s $FAKE/dispatched.log ]]; then
+      echo '[{"databaseId":99,"headBranch":"v0-secrets-check"},{"databaseId":7,"headBranch":"v0-secrets-check"}]'
+    else
+      echo '[{"databaseId":7,"headBranch":"v0-secrets-check"}]'
+    fi
+    ;;
+  watch)
+    [[ ! -e $FAKE/gh/$repo/run-fails ]]
+    ;;
+  esac
+  ;;
+*)
+  echo "fake gh: unknown command $cmd" >&2
+  exit 64
+  ;;
+esac
