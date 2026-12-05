@@ -16,6 +16,8 @@
 #                                                   a key you already have, into Bitwarden
 #   gh-secrets-bw send-key <project> [--repo R] [--folder F]   the project's public key to the keyservers
 #   gh-secrets-bw keyserver <fingerprint>           whether the keyservers have a key
+#   gh-secrets-bw revoke <project> [--repo R] [--folder F] [--yes]
+#                                                   revoke the project's key for good, so keygen can replace it
 #
 # Each repository lists its secrets in .github/secrets.yml, read from GitHub (its default branch,
 # or --ref): names and where Bitwarden keeps each value, never a value (README.md). The
@@ -87,6 +89,7 @@ usage:
   $PROG import-key <project> <fingerprint> [--repo R] [--folder F]
   $PROG send-key <project> [--repo R] [--folder F]
   $PROG keyserver <fingerprint>
+  $PROG revoke <project> [--repo R] [--folder F] [--yes]
 EOF
   exit 2
 }
@@ -1183,6 +1186,95 @@ cmd_keyserver() {
   ((PROBLEMS == 0))
 }
 
+# revoke: the project's key, revoked with the certificate keygen saved, sent to both keyservers;
+# then its item is renamed "... (revoked DATE)", kept as a record, so keygen can make the next.
+# Revoking can't be undone, so it asks for the key's short id first (or --yes, without a terminal).
+cmd_revoke() {
+  need_tools bw gpg gpgconf jq curl
+  local project='' folder='' repo='' yes=0
+  while (($#)); do
+    case $1 in
+    --folder | --repo)
+      [[ $# -ge 2 ]] || usage
+      if [[ $1 == --folder ]]; then folder=$2; else repo=$2; fi
+      shift 2
+      ;;
+    --yes)
+      yes=1
+      shift
+      ;;
+    -*) usage ;;
+    *)
+      [[ -z $project ]] || usage
+      project=$1
+      shift
+      ;;
+    esac
+  done
+  [[ -n $project ]] || usage
+  valid_project "$project" || die "$project isn't a project name"
+  key_folder "$repo" "$folder"
+  folder=$KEY_FOLDER
+  local item="$project signing key" armored fpr revocation id
+  FOLDER=$folder
+  bw_ready || exit 1
+  load_items "$folder" || exit 1
+  resolve "$ITEMS" "$item" notes
+  [[ $RESOLVE_STATUS == ok && $RESOLVED == "$KEY_HEADER"* ]] ||
+    die "no armored key in \"$item\"'s notes in \"$folder\""
+  armored=$RESOLVED
+  resolve "$ITEMS" "$item" fingerprint
+  [[ $RESOLVE_STATUS == ok && $RESOLVED =~ ^[0-9A-F]{40}$ ]] || die "\"$item\" has no fingerprint field"
+  fpr=$RESOLVED
+  resolve "$ITEMS" "$item" revocation
+  [[ $RESOLVE_STATUS == ok && $RESOLVED == *"BEGIN PGP PUBLIC KEY BLOCK"* ]] ||
+    die "\"$item\" has no revocation certificate: make one with gpg --gen-revoke and paste it into its revocation field"
+  revocation=$RESOLVED
+  id=$(printf '%s' "$ITEMS" | jq -r --arg n "$item" '[.[] | select(.name == $n)][0].id // ""')
+  [[ -n $id ]] || die "couldn't find \"$item\"'s id"
+
+  # Revoked first in a throwaway home, and checked, before anything leaves this machine.
+  local home pub
+  new_home
+  home=$NEW_HOME
+  gpg_ "$home" --import < <(printf '%s\n' "$armored") >/dev/null 2>&1 || die "gpg can't read \"$item\""
+  unset armored
+  [[ $(gpg_ "$home" --with-colons --list-keys | awk -F: '/^fpr:/ { print $10; exit }') == "$fpr" ]] ||
+    die "\"$item\"'s key isn't $fpr, the fingerprint it lists: nothing was done"
+  # gpg puts a colon before the certificate's BEGIN line so it can't be imported by accident.
+  gpg_ "$home" --import < <(printf '%s\n' "$revocation" | sed 's/^:-----BEGIN/-----BEGIN/') >/dev/null 2>&1 ||
+    die "gpg didn't take \"$item\"'s revocation certificate: nothing was done"
+  [[ $(gpg_ "$home" --with-colons --list-keys "$fpr" | awk -F: '/^pub:/ { print $2; exit }') == r ]] ||
+    die "the certificate isn't for $fpr, so it isn't revoked: nothing was done"
+  capture pub gpg_ "$home" --armor --export "$fpr"
+  ok "revoked $fpr in a throwaway keyring"
+
+  if ((!yes)); then
+    [[ -t 0 ]] || die "revoking can't be undone: pass --yes to revoke $fpr without a terminal"
+    local typed
+    read -r -p "Revoke $fpr for good? Type its short id (${fpr: -8}) to go on: " typed
+    [[ $typed == "${fpr: -8}" ]] || die "not revoked: nothing was sent"
+  fi
+  send_public "$pub" "" || die "neither keyserver took the revocation: run this again"
+
+  local stamp renamed edited
+  stamp=$(date +%F)
+  renamed="$item (revoked $stamp)"
+  capture edited bw_rename_item "$id" "$renamed" ||
+    die "revoked, but Bitwarden didn't rename \"$item\": rename it to \"$renamed\" by hand before keygen"
+  [[ $(printf '%s' "$edited" | jq -r '.name // ""') == "$renamed" ]] ||
+    die "revoked, but \"$item\" didn't come back renamed: rename it to \"$renamed\" by hand before keygen"
+  ok "renamed \"$item\" to \"$renamed\" (kept as a record)"
+  say ""
+  say "Revoked: $fpr. keys.openpgp.org shows it at once; keyserver.ubuntu.com within minutes."
+  say "Next: gh-secrets-bw keygen $project${repo:+ --repo $repo}, then sync"
+}
+
+# bw_rename_item ID NAME: the item, edited on stdin, as bw returns it.
+bw_rename_item() {
+  bw_ get item "$1" | jq -c --arg n "$2" '.name = $n' | bw_ encode | bw_ edit item "$1"
+}
+
 main() {
   (($#)) || usage
   local cmd=$1
@@ -1195,6 +1287,7 @@ main() {
   sync) cmd_sync "$@" ;;
   send-key) cmd_send_key "$@" ;;
   keyserver) cmd_keyserver "$@" ;;
+  revoke) cmd_revoke "$@" ;;
   -h | --help | help) usage ;;
   *) usage ;;
   esac

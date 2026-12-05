@@ -22,6 +22,7 @@ make_fixture_key() {
   gpg --homedir "$home" --batch --pinentry-mode loopback --passphrase-file "$home/pass" --armor \
     --export-secret-keys "$FIXTURE_FPR" >"$BATS_FILE_TMPDIR/key.asc"
   printf '%s' "$FIXTURE_FPR" >"$BATS_FILE_TMPDIR/fpr"
+  cp "$home/openpgp-revocs.d/$FIXTURE_FPR.rev" "$BATS_FILE_TMPDIR/rev"
   gpgconf --homedir "$home" --kill all 2>/dev/null || true
   rm -rf "$home"
 }
@@ -48,13 +49,14 @@ setup_fakes() {
   echo '{"status":"unlocked","lastSync":"2026-01-01T00:00:00.000Z"}' >"$FAKE/bw/status.json"
   echo '[{"id":"folder-1","name":"Example releases"}]' >"$FAKE/bw/folders.json"
   printf 'GeneratedPassphrase0123456789abcdefABCDE' >"$FAKE/bw/generate"
-  jq -n --rawfile key "$BATS_FILE_TMPDIR/key.asc" --arg pass "$PASS" --arg fpr "$FIXTURE_FPR" \
+  jq -n --rawfile key "$BATS_FILE_TMPDIR/key.asc" --rawfile rev "$BATS_FILE_TMPDIR/rev" --arg pass "$PASS" --arg fpr "$FIXTURE_FPR" \
     --arg short "$FIXTURE_SHORT" --arg cu "$CENTRAL_USER" --arg cp "$CENTRAL_PASS" \
     --arg pk "$PORTAL_KEY" --arg ps "$PORTAL_SECRET" '
     def f($n; $v): {name: $n, value: $v, type: 1};
     [ { id: "i1", folderId: "folder-1", type: 2, name: "example signing key",
         notes: ($key | rtrimstr("\n")), revisionDate: "2026-01-01T00:00:00.000Z",
-        fields: [f("passphrase"; $pass), f("fingerprint"; $fpr), f("short-id"; $short)] },
+        fields: [f("passphrase"; $pass), f("fingerprint"; $fpr), f("short-id"; $short),
+          f("revocation"; $rev | rtrimstr("\n"))] },
       { id: "i2", folderId: "folder-1", type: 2, name: "Central token",
         revisionDate: "2026-01-01T00:00:00.000Z", fields: [f("username"; $cu), f("password"; $cp)] },
       { id: "i3", folderId: "folder-1", type: 2, name: "Plugin portal key",

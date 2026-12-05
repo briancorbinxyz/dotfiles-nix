@@ -60,6 +60,17 @@ case "${1:-} ${2:-}" in
   mv "$state/items.new" "$state/items.json"
   jq -c --arg id "$id" '.[] | select(.id == $id)' "$state/items.json"
   ;;
+"edit item")
+  json=$(base64 -d)
+  [[ ! -e $state/edit-fails ]] || {
+    echo "edit failed" >&2
+    exit 1
+  }
+  jq -c --arg id "$3" --argjson i "$json" 'map(if .id == $id then $i + {id: $id} else . end)' \
+    "$state/items.json" >"$state/items.new"
+  mv "$state/items.new" "$state/items.json"
+  jq -c --arg id "$3" '.[] | select(.id == $id)' "$state/items.json"
+  ;;
 "get item")
   jq -c --arg id "$3" '.[] | select(.id == $id)' "$state/items.json"
   ;;

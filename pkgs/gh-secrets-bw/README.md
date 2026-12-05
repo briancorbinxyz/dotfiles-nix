@@ -58,6 +58,12 @@ names, the one `check` and `sync` look in. `--folder` overrides it; with neither
   reads your keyring, and it only exports from it.
 - **`send-key <project> [--repo R]`** sends a stored key's public half to both keyservers again.
 - **`keyserver <fingerprint>`** says whether each keyserver has a key.
+- **`revoke <project> [--repo R] [--yes]`** revokes a stored key for good, using the revocation
+  certificate `keygen` saved:
+  - it applies the certificate in a throwaway keyring and checks that the key shows as revoked;
+  - it asks you to type the key's short id (`--yes` skips that, for use without a terminal);
+  - it sends the revoked public key to both keyservers;
+  - it renames the item to "… (revoked DATE)" and keeps it, so `keygen` can make the next key.
 
 ## Settings
 
