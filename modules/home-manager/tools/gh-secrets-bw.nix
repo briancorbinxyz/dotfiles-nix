@@ -39,7 +39,7 @@ in
 
     folder = lib.mkOption {
       type = lib.types.str;
-      default = "Release secrets";
+      default = "release.secrets";
       description = "The Bitwarden folder for items, unless a repository's manifest names one.";
     };
   };

@@ -23,7 +23,7 @@ gh-secrets-bw sync  --repo me/my-project   # check, then set, then prove it in C
 The repository is always the `--repo` you give, never the folder you're in. Give `keygen`,
 `import-key` and `send-key` the `--repo` too: they then use the Bitwarden folder its manifest
 names, the one `check` and `sync` look in. `--folder` overrides it; with neither, they use
-`GH_SECRETS_BW_FOLDER` (default "Release secrets") and say so.
+`GH_SECRETS_BW_FOLDER` (default "release.secrets") and say so.
 
 ## What each command does
 
@@ -31,7 +31,7 @@ names, the one `check` and `sync` look in. `--folder` overrides it; with neither
   temporary gpg home, so no other key can leak out and no prompt appears. The passphrase comes
   from `bw generate` and is never shown. Before saving anything, it imports the exported key
   into a second empty home and signs and verifies with it. It saves the item
-  `<project> signing key`, reads it back and compares. It then sends the public key to
+  `<project>.signing.key`, reads it back and compares. It then sends the public key to
   keyserver.ubuntu.com and keys.openpgp.org. keys.openpgp.org emails the address a link that
   publishes the key's name. Both temporary homes are wiped on every exit. It never reads or
   writes `~/.gnupg`.
@@ -63,7 +63,7 @@ names, the one `check` and `sync` look in. `--folder` overrides it; with neither
   - it applies the certificate in a throwaway keyring and checks that the key shows as revoked;
   - it asks you to type the key's short id (`--yes` skips that, for use without a terminal);
   - it sends the revoked public key to both keyservers;
-  - it renames the item to "… (revoked DATE)" and keeps it, so `keygen` can make the next key.
+  - it renames the item to `<project>.signing.key.revoked.DATE` and keeps it, so `keygen` can make the next key.
 
 ## Settings
 
@@ -71,7 +71,7 @@ names, the one `check` and `sync` look in. `--folder` overrides it; with neither
 | --- | --- | --- |
 | `GH_SECRETS_BW_NAME` | `--name` | the persona's `fullName` (home-manager) |
 | `GH_SECRETS_BW_EMAIL` | `--email` | the persona's `email` (home-manager) |
-| `GH_SECRETS_BW_FOLDER` | `--folder` | `Release secrets`; a manifest's `folder:` wins |
+| `GH_SECRETS_BW_FOLDER` | `--folder` | `release.secrets`; a manifest's `folder:` wins |
 
 In this flake, enable it with `nominix.gh-secrets-bw.enable = true;` on a host. Its `name`,
 `email` and `folder` options set the defaults above. The address should receive mail, because
@@ -84,7 +84,7 @@ holds a value.
 
 ```yaml
 repo: me/my-project              # must match --repo, so a copied manifest can't set the wrong one
-folder: Release secrets          # the Bitwarden folder (optional)
+folder: release.secrets          # the Bitwarden folder (optional)
 check-workflow:                  # optional: run after sync, on a throwaway tag
   file: secrets-check.yml
   tag: v0-secrets-check          # must match the environments' tag pattern
@@ -92,9 +92,9 @@ environments:
   stage:
     tags: "v*"                   # the only refs that may deploy (default v*)
     secrets:
-      SIGNING_KEY:          { item: my-project signing key, field: notes,      check: pgp-key }
-      SIGNING_KEY_ID:       { item: my-project signing key, field: short-id,   check: key-id,      key: SIGNING_KEY }
-      SIGNING_KEY_PASSWORD: { item: my-project signing key, field: passphrase, check: unlocks-key, key: SIGNING_KEY }
+      SIGNING_KEY:          { item: my-project.signing.key, field: notes,      check: pgp-key }
+      SIGNING_KEY_ID:       { item: my-project.signing.key, field: short-id,   check: key-id,      key: SIGNING_KEY }
+      SIGNING_KEY_PASSWORD: { item: my-project.signing.key, field: passphrase, check: unlocks-key, key: SIGNING_KEY }
       REGISTRY_TOKEN:       { item: Registry token,         field: token,      check: token }
   release:
     required-reviewer: true      # envs adds you; check fails without one

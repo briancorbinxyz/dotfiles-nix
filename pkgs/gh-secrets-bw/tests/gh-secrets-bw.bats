@@ -72,7 +72,7 @@ teardown() {
 @test "sync --dry-run checks and sets nothing" {
   run_tool sync --repo "$REPO" --dry-run
   [[ $status == 0 ]]
-  [[ $output == *"would set stage/SIGNING_KEY from \"example signing key\" field notes"* ]]
+  [[ $output == *"would set stage/SIGNING_KEY from \"example.signing.key\" field notes"* ]]
   refute_secret_set
 }
 
@@ -110,25 +110,25 @@ teardown() {
 }
 
 @test "stops: a missing item" {
-  jq 'map(select(.name != "Plugin portal key"))' "$FAKE/bw/items.json" >"$FAKE/bw/x" && mv "$FAKE/bw/x" "$FAKE/bw/items.json"
+  jq 'map(select(.name != "plugin.portal.key"))' "$FAKE/bw/items.json" >"$FAKE/bw/x" && mv "$FAKE/bw/x" "$FAKE/bw/items.json"
   run_tool sync --repo "$REPO"
   [[ $status == 1 ]]
-  [[ $output == *'release/PORTAL_KEY: no item "Plugin portal key"'* ]]
+  [[ $output == *'release/PORTAL_KEY: no item "plugin.portal.key"'* ]]
   refute_secret_set
 }
 
 @test "stops: an item in another folder, and says which and where to move it" {
-  echo '[{"id":"folder-1","name":"Example releases"},{"id":"folder-2","name":"Release secrets"}]' >"$FAKE/bw/folders.json"
-  jq 'map(if .name == "example signing key" then .folderId = "folder-2" else . end)' "$FAKE/bw/items.json" >"$FAKE/bw/x" && mv "$FAKE/bw/x" "$FAKE/bw/items.json"
+  echo '[{"id":"folder-1","name":"example.releases"},{"id":"folder-2","name":"release.secrets"}]' >"$FAKE/bw/folders.json"
+  jq 'map(if .name == "example.signing.key" then .folderId = "folder-2" else . end)' "$FAKE/bw/items.json" >"$FAKE/bw/x" && mv "$FAKE/bw/x" "$FAKE/bw/items.json"
   run_tool sync --repo "$REPO"
   [[ $status == 1 ]]
-  [[ $output == *'no item "example signing key" in Bitwarden'"'"'s "Example releases" folder; it'"'"'s in "Release secrets"'* ]]
-  [[ $output == *'move it to "Example releases"'* ]]
+  [[ $output == *'no item "example.signing.key" in Bitwarden'"'"'s "example.releases" folder; it'"'"'s in "release.secrets"'* ]]
+  [[ $output == *'move it to "example.releases"'* ]]
   refute_secret_set
 }
 
 @test "stops: a missing field" {
-  jq 'map(if .name == "Central token" then .fields = [.fields[] | select(.name != "password")] else . end)' \
+  jq 'map(if .name == "central.token" then .fields = [.fields[] | select(.name != "password")] else . end)' \
     "$FAKE/bw/items.json" >"$FAKE/bw/x" && mv "$FAKE/bw/x" "$FAKE/bw/items.json"
   run_tool sync --repo "$REPO"
   [[ $status == 1 ]]
@@ -139,33 +139,33 @@ teardown() {
 @test "stops: a missing folder" {
   echo '[]' >"$FAKE/bw/folders.json"
   run_tool sync --repo "$REPO"
-  [[ $status == 1 && $output == *'no folder "Example releases"'* ]]
+  [[ $status == 1 && $output == *'no folder "example.releases"'* ]]
   refute_secret_set
 }
 
 @test "stops: an empty value" {
-  set_field "Plugin portal key" secret ""
+  set_field "plugin.portal.key" secret ""
   run_tool sync --repo "$REPO"
   [[ $status == 1 && $output == *"release/PORTAL_SECRET"*": empty"* ]]
   refute_secret_set
 }
 
 @test "stops: a value with a trailing newline" {
-  set_field "Central token" password "$CENTRAL_PASS"$'\n'
+  set_field "central.token" password "$CENTRAL_PASS"$'\n'
   run_tool sync --repo "$REPO"
   [[ $status == 1 && $output == *"begins or ends with a space or a newline"* ]]
   refute_secret_set
 }
 
 @test "stops: a token with a line break inside" {
-  set_field "Central token" username "central"$'\n'"user"
+  set_field "central.token" username "central"$'\n'"user"
   run_tool sync --repo "$REPO"
   [[ $status == 1 && $output == *"a line break or a control character inside it"* ]]
   refute_secret_set
 }
 
 @test "stops: a wrong passphrase" {
-  set_field "example signing key" passphrase "not-the-passphrase"
+  set_field "example.signing.key" passphrase "not-the-passphrase"
   run_tool sync --repo "$REPO"
   [[ $status == 1 && $output == *"doesn't unlock the key in stage/SIGNING_KEY"* ]]
   refute_secret_set
@@ -173,7 +173,7 @@ teardown() {
 }
 
 @test "stops: a short id that doesn't match the key" {
-  set_field "example signing key" short-id "DEADBEEF"
+  set_field "example.signing.key" short-id "DEADBEEF"
   run_tool sync --repo "$REPO"
   [[ $status == 1 && $output == *"DEADBEEF isn't the key in stage/SIGNING_KEY, whose short id is $FIXTURE_SHORT"* ]]
   [[ $output == *"fix: set the field to $FIXTURE_SHORT"* ]]
@@ -181,28 +181,28 @@ teardown() {
 }
 
 @test "stops: a whole fingerprint where the short id goes" {
-  set_field "example signing key" short-id "$FIXTURE_FPR"
+  set_field "example.signing.key" short-id "$FIXTURE_FPR"
   run_tool sync --repo "$REPO"
   [[ $status == 1 && $output == *"isn't a short key id, 8 hex digits"* ]]
   refute_secret_set
 }
 
 @test "stops: an empty export (the key's notes empty)" {
-  set_field "example signing key" notes ""
+  set_field "example.signing.key" notes ""
   run_tool sync --repo "$REPO"
   [[ $status == 1 && $output == *"stage/SIGNING_KEY"*": empty"* ]]
   refute_secret_set
 }
 
 @test "stops: a public key where the private key goes" {
-  set_field "example signing key" notes $'-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxyz\n-----END PGP PUBLIC KEY BLOCK-----'
+  set_field "example.signing.key" notes $'-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxyz\n-----END PGP PUBLIC KEY BLOCK-----'
   run_tool sync --repo "$REPO"
   [[ $status == 1 && $output == *"isn't an armored private key"* ]]
   refute_secret_set
 }
 
 @test "stops: a key that's garbage inside its armor" {
-  set_field "example signing key" notes $'-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nnot a key\n-----END PGP PRIVATE KEY BLOCK-----'
+  set_field "example.signing.key" notes $'-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nnot a key\n-----END PGP PRIVATE KEY BLOCK-----'
   run_tool sync --repo "$REPO"
   [[ $status == 1 && $output == *"gpg can't read it as a key"* ]]
   refute_secret_set
@@ -299,7 +299,7 @@ teardown() {
   echo 2026-06-01T00:00:00Z >"$d/SIGNING_KEY.at"
   run_tool check --repo "$REPO"
   [[ $status == 0 ]]
-  [[ $output == *"release/PORTAL_KEY: GitHub's (2025-06-01T00:00:00Z) is older than \"Plugin portal key\""* ]]
+  [[ $output == *"release/PORTAL_KEY: GitHub's (2025-06-01T00:00:00Z) is older than \"plugin.portal.key\""* ]]
   [[ $output == *"ok    release/PORTAL_SECRET: on GitHub"* ]]
   [[ $output == *"release/SIGNING_KEY is on GitHub but not in .github/secrets.yml"* ]]
 }
@@ -329,11 +329,11 @@ teardown() {
   run_tool keygen example-project --name "Example Person" --email person@example.com
   echo "$output"
   [[ $status == 0 ]]
-  [[ $output == *"made the folder \"Release secrets\""* ]]
+  [[ $output == *"made the folder \"release.secrets\""* ]]
   [[ $output == *"proved: the exported key, alone, signs with its passphrase"* ]]
   [[ $output == *"read back and compared"* ]]
   local item
-  item=$(jq -c '.[] | select(.name == "example-project signing key")' "$FAKE/bw/items.json")
+  item=$(jq -c '.[] | select(.name == "example-project.signing.key")' "$FAKE/bw/items.json")
   local fpr short
   fpr=$(jq -r '.fields[] | select(.name == "fingerprint") | .value' <<<"$item")
   short=$(jq -r '.fields[] | select(.name == "short-id") | .value' <<<"$item")
@@ -362,20 +362,20 @@ teardown() {
 }
 
 @test "keygen takes name and email from its settings" {
-  GH_SECRETS_BW_NAME="Setting Person" GH_SECRETS_BW_EMAIL=setting@example.com GH_SECRETS_BW_FOLDER="Example releases" \
+  GH_SECRETS_BW_NAME="Setting Person" GH_SECRETS_BW_EMAIL=setting@example.com GH_SECRETS_BW_FOLDER="example.releases" \
     run_tool keygen example-two
   [[ $status == 0 ]]
   [[ $output == *"Setting Person (example-two release signing) <setting@example.com>"* ]]
-  jq -e '.[] | select(.name == "example-two signing key") | .folderId == "folder-1"' "$FAKE/bw/items.json"
+  jq -e '.[] | select(.name == "example-two.signing.key") | .folderId == "folder-1"' "$FAKE/bw/items.json"
 }
 
 @test "keygen --repo stores in the folder the repository's manifest names, where sync looks" {
-  echo '[{"id":"folder-1","name":"Example releases"}]' >"$FAKE/bw/folders.json"
+  echo '[{"id":"folder-1","name":"example.releases"}]' >"$FAKE/bw/folders.json"
   echo '[]' >"$FAKE/bw/items.json"
-  GH_SECRETS_BW_FOLDER="Release secrets" run_tool keygen example --repo "$REPO" --name "Example Person" --email person@example.com
+  GH_SECRETS_BW_FOLDER="release.secrets" run_tool keygen example --repo "$REPO" --name "Example Person" --email person@example.com
   echo "$output"
   [[ $status == 0 ]]
-  jq -e '.[] | select(.name == "example signing key") | .folderId == "folder-1"' "$FAKE/bw/items.json"
+  jq -e '.[] | select(.name == "example.signing.key") | .folderId == "folder-1"' "$FAKE/bw/items.json"
   [[ $(jq length "$FAKE/bw/folders.json") == 1 ]]
 }
 
@@ -383,7 +383,7 @@ teardown() {
   echo '[]' >"$FAKE/bw/folders.json"
   echo '[]' >"$FAKE/bw/items.json"
   run_tool keygen example-three --name "Example Person" --email person@example.com
-  [[ $status == 0 && $output == *'no --repo, so the folder is "Release secrets"'* ]]
+  [[ $status == 0 && $output == *'no --repo, so the folder is "release.secrets"'* ]]
 }
 
 @test "keygen refuses a name or address with quote marks in it, as a user id is public for good" {
@@ -395,8 +395,8 @@ teardown() {
 }
 
 @test "keygen refuses to replace a key Bitwarden already has" {
-  GH_SECRETS_BW_FOLDER="Example releases" run_tool keygen example --name "Example Person" --email person@example.com
-  [[ $status == 1 && $output == *'already has "example signing key"'* ]]
+  GH_SECRETS_BW_FOLDER="example.releases" run_tool keygen example --name "Example Person" --email person@example.com
+  [[ $status == 1 && $output == *'already has "example.signing.key"'* ]]
   assert_temp_cleaned
 }
 
@@ -458,13 +458,13 @@ forget_keyring() {
 
 @test "import-key moves a key from your keyring into Bitwarden, proved first" {
   import_fixture_into_keyring
-  run bash -c 'printf "%s\n" "$1" | bash "$2" import-key example-three "$3" --folder "Example releases"' _ "$PASS" "$SCRIPT" "$FIXTURE_FPR"
+  run bash -c 'printf "%s\n" "$1" | bash "$2" import-key example-three "$3" --folder "example.releases"' _ "$PASS" "$SCRIPT" "$FIXTURE_FPR"
   echo "$output"
   forget_keyring
   [[ $status == 0 ]]
   [[ $output == *"proved: the exported key, alone, signs with its passphrase"* ]]
   local item
-  item=$(jq -c '.[] | select(.name == "example-three signing key")' "$FAKE/bw/items.json")
+  item=$(jq -c '.[] | select(.name == "example-three.signing.key")' "$FAKE/bw/items.json")
   [[ $(jq -r '.fields[] | select(.name == "short-id") | .value' <<<"$item") == "$FIXTURE_SHORT" ]]
   [[ $(jq -r '.fields[] | select(.name == "passphrase") | .value' <<<"$item") == "$PASS" ]]
   [[ $(jq -r .notes <<<"$item") == "-----BEGIN PGP PRIVATE KEY BLOCK-----"* ]]
@@ -474,10 +474,10 @@ forget_keyring() {
 
 @test "import-key stops on a wrong passphrase, saving nothing" {
   import_fixture_into_keyring
-  run bash -c 'printf "wrong\n" | bash "$1" import-key example-three "$2" --folder "Example releases"' _ "$SCRIPT" "$FIXTURE_FPR"
+  run bash -c 'printf "wrong\n" | bash "$1" import-key example-three "$2" --folder "example.releases"' _ "$SCRIPT" "$FIXTURE_FPR"
   forget_keyring
   [[ $status == 1 && $output == *"a wrong passphrase?"* ]]
-  ! jq -e '.[] | select(.name == "example-three signing key")' "$FAKE/bw/items.json"
+  ! jq -e '.[] | select(.name == "example-three.signing.key")' "$FAKE/bw/items.json"
   assert_temp_cleaned
 }
 
@@ -502,9 +502,9 @@ forget_keyring() {
   # Kept under a new name, everything in it; the old name is free for keygen.
   local renamed
   renamed=$(jq -r '.[] | select(.id == "i1") | .name' "$FAKE/bw/items.json")
-  [[ $renamed == "example signing key (revoked $(date +%F))" ]]
+  [[ $renamed == "example.signing.key.revoked.$(date +%F)" ]]
   [[ $(jq -r '.[] | select(.id == "i1") | .notes' "$FAKE/bw/items.json") == "-----BEGIN PGP PRIVATE KEY BLOCK-----"* ]]
-  [[ $(jq '[.[] | select(.name == "example signing key")] | length' "$FAKE/bw/items.json") == 0 ]]
+  [[ $(jq '[.[] | select(.name == "example.signing.key")] | length' "$FAKE/bw/items.json") == 0 ]]
   assert_no_value_in_argv
   assert_temp_cleaned
   assert_gnupg_untouched
@@ -514,7 +514,7 @@ forget_keyring() {
   run_tool revoke example --repo "$REPO" </dev/null
   [[ $status == 1 && $output == *"pass --yes"* ]]
   [[ ! -s $FAKE/curl.log || -z $(grep -E 'pks/add|vks/v1/upload' "$FAKE/curl.log") ]]
-  [[ $(jq -r '.[] | select(.id == "i1") | .name' "$FAKE/bw/items.json") == "example signing key" ]]
+  [[ $(jq -r '.[] | select(.id == "i1") | .name' "$FAKE/bw/items.json") == "example.signing.key" ]]
   assert_temp_cleaned
 }
 
@@ -524,19 +524,19 @@ forget_keyring() {
   gpg --homedir "$h" --batch --quiet --pinentry-mode loopback --passphrase '' \
     --quick-gen-key "Other <other@example.com>" ed25519 sign 1y 2>/dev/null
   other=$(gpg --homedir "$h" --with-colons --list-keys | awk -F: '/^fpr:/ { print $10; exit }')
-  set_field "example signing key" revocation "$(cat "$h/openpgp-revocs.d/$other.rev")"
+  set_field "example.signing.key" revocation "$(cat "$h/openpgp-revocs.d/$other.rev")"
   gpgconf --homedir "$h" --kill all 2>/dev/null || true
   rm -rf "$h"
   run_tool revoke example --repo "$REPO" --yes
   echo "$output"
   [[ $status == 1 && $output == *"nothing was done"* ]]
   [[ -z $(grep -E 'pks/add|vks/v1/upload' "$FAKE/curl.log" 2>/dev/null) ]]
-  [[ $(jq -r '.[] | select(.id == "i1") | .name' "$FAKE/bw/items.json") == "example signing key" ]]
+  [[ $(jq -r '.[] | select(.id == "i1") | .name' "$FAKE/bw/items.json") == "example.signing.key" ]]
   assert_temp_cleaned
 }
 
 @test "revoke stops when the item has no revocation certificate" {
-  set_field "example signing key" revocation ""
+  set_field "example.signing.key" revocation ""
   run_tool revoke example --repo "$REPO" --yes
   [[ $status == 1 && $output == *"no revocation certificate"* ]]
   [[ -z $(grep -E 'pks/add|vks/v1/upload' "$FAKE/curl.log" 2>/dev/null) ]]
@@ -545,6 +545,20 @@ forget_keyring() {
 @test "revoke says how to finish when Bitwarden won't rename the item" {
   touch "$FAKE/bw/edit-fails"
   run_tool revoke example --repo "$REPO" --yes
-  [[ $status == 1 && $output == *"rename it to \"example signing key (revoked "* ]]
+  [[ $status == 1 && $output == *"rename it to \"example.signing.key.revoked."* ]]
   assert_temp_cleaned
+}
+
+@test "check warns on names that aren't lower case and dot separated, and still passes" {
+  sed -i.bak -e 's/folder: example.releases/folder: Example Releases/' -e 's/central.token/Central token/g' "$FAKE/gh/$REPO/secrets.yml"
+  echo '[{"id":"folder-1","name":"Example Releases"}]' >"$FAKE/bw/folders.json"
+  jq 'map(if .name == "central.token" then .name = "Central token" else . end)' "$FAKE/bw/items.json" >"$FAKE/bw/x" && mv "$FAKE/bw/x" "$FAKE/bw/items.json"
+  run_tool check --repo "$REPO"
+  echo "$output"
+  [[ $status == 0 ]]
+  [[ $output == *'warn  folder "Example Releases": not lower case and dot separated'* ]]
+  [[ $output == *'rename it "example.releases" in Bitwarden'* ]]
+  [[ $output == *'warn  item "Central token": not lower case and dot separated'* ]]
+  [[ $output == *'rename it "central.token"'* ]]
+  [[ $output != *'item "example.signing.key": not'* ]]
 }
