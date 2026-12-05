@@ -480,3 +480,71 @@ forget_keyring() {
   ! jq -e '.[] | select(.name == "example-three signing key")' "$FAKE/bw/items.json"
   assert_temp_cleaned
 }
+
+# --- revoke ------------------------------------------------------------------------------------
+
+@test "revoke sends the revoked key to both keyservers and renames the item, kept" {
+  run_tool revoke example --repo "$REPO" --yes
+  echo "$output"
+  [[ $status == 0 ]]
+  [[ $output == *"revoked $FIXTURE_FPR in a throwaway keyring"* ]]
+  grep -q 'keyserver.ubuntu.com/pks/add' "$FAKE/curl.log"
+  grep -q 'keys.openpgp.org/vks/v1/upload' "$FAKE/curl.log"
+  ! grep -q 'request-verify' "$FAKE/curl.log"
+  # What went out is the public key, revoked: never the private key.
+  ! grep -q 'PRIVATE KEY' "$FAKE/posted.log"
+  local h
+  h=$(mktemp -d "${GH_SECRETS_BW_TEST_TMP:-/tmp}"/ghsbwr.XXXXXX)
+  gpg --homedir "$h" --batch --quiet --import <"$FAKE/posted.log" 2>/dev/null || true
+  [[ $(gpg --homedir "$h" --with-colons --list-keys "$FIXTURE_FPR" | awk -F: '/^pub:/ { print $2 }') == r ]]
+  gpgconf --homedir "$h" --kill all 2>/dev/null || true
+  rm -rf "$h"
+  # Kept under a new name, everything in it; the old name is free for keygen.
+  local renamed
+  renamed=$(jq -r '.[] | select(.id == "i1") | .name' "$FAKE/bw/items.json")
+  [[ $renamed == "example signing key (revoked $(date +%F))" ]]
+  [[ $(jq -r '.[] | select(.id == "i1") | .notes' "$FAKE/bw/items.json") == "-----BEGIN PGP PRIVATE KEY BLOCK-----"* ]]
+  [[ $(jq '[.[] | select(.name == "example signing key")] | length' "$FAKE/bw/items.json") == 0 ]]
+  assert_no_value_in_argv
+  assert_temp_cleaned
+  assert_gnupg_untouched
+}
+
+@test "revoke without a terminal or --yes sends nothing" {
+  run_tool revoke example --repo "$REPO" </dev/null
+  [[ $status == 1 && $output == *"pass --yes"* ]]
+  [[ ! -s $FAKE/curl.log || -z $(grep -E 'pks/add|vks/v1/upload' "$FAKE/curl.log") ]]
+  [[ $(jq -r '.[] | select(.id == "i1") | .name' "$FAKE/bw/items.json") == "example signing key" ]]
+  assert_temp_cleaned
+}
+
+@test "revoke stops on a certificate for another key, sending nothing" {
+  local h other
+  h=$(mktemp -d "${GH_SECRETS_BW_TEST_TMP:-/tmp}"/ghsbwo.XXXXXX)
+  gpg --homedir "$h" --batch --quiet --pinentry-mode loopback --passphrase '' \
+    --quick-gen-key "Other <other@example.com>" ed25519 sign 1y 2>/dev/null
+  other=$(gpg --homedir "$h" --with-colons --list-keys | awk -F: '/^fpr:/ { print $10; exit }')
+  set_field "example signing key" revocation "$(cat "$h/openpgp-revocs.d/$other.rev")"
+  gpgconf --homedir "$h" --kill all 2>/dev/null || true
+  rm -rf "$h"
+  run_tool revoke example --repo "$REPO" --yes
+  echo "$output"
+  [[ $status == 1 && $output == *"nothing was done"* ]]
+  [[ -z $(grep -E 'pks/add|vks/v1/upload' "$FAKE/curl.log" 2>/dev/null) ]]
+  [[ $(jq -r '.[] | select(.id == "i1") | .name' "$FAKE/bw/items.json") == "example signing key" ]]
+  assert_temp_cleaned
+}
+
+@test "revoke stops when the item has no revocation certificate" {
+  set_field "example signing key" revocation ""
+  run_tool revoke example --repo "$REPO" --yes
+  [[ $status == 1 && $output == *"no revocation certificate"* ]]
+  [[ -z $(grep -E 'pks/add|vks/v1/upload' "$FAKE/curl.log" 2>/dev/null) ]]
+}
+
+@test "revoke says how to finish when Bitwarden won't rename the item" {
+  touch "$FAKE/bw/edit-fails"
+  run_tool revoke example --repo "$REPO" --yes
+  [[ $status == 1 && $output == *"rename it to \"example signing key (revoked "* ]]
+  assert_temp_cleaned
+}
