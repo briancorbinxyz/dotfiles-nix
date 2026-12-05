@@ -117,6 +117,16 @@ teardown() {
   refute_secret_set
 }
 
+@test "stops: an item in another folder, and says which and where to move it" {
+  echo '[{"id":"folder-1","name":"Example releases"},{"id":"folder-2","name":"Release secrets"}]' >"$FAKE/bw/folders.json"
+  jq 'map(if .name == "example signing key" then .folderId = "folder-2" else . end)' "$FAKE/bw/items.json" >"$FAKE/bw/x" && mv "$FAKE/bw/x" "$FAKE/bw/items.json"
+  run_tool sync --repo "$REPO"
+  [[ $status == 1 ]]
+  [[ $output == *'no item "example signing key" in Bitwarden'"'"'s "Example releases" folder; it'"'"'s in "Release secrets"'* ]]
+  [[ $output == *'move it to "Example releases"'* ]]
+  refute_secret_set
+}
+
 @test "stops: a missing field" {
   jq 'map(if .name == "Central token" then .fields = [.fields[] | select(.name != "password")] else . end)' \
     "$FAKE/bw/items.json" >"$FAKE/bw/x" && mv "$FAKE/bw/x" "$FAKE/bw/items.json"
@@ -357,6 +367,31 @@ teardown() {
   [[ $status == 0 ]]
   [[ $output == *"Setting Person (example-two release signing) <setting@example.com>"* ]]
   jq -e '.[] | select(.name == "example-two signing key") | .folderId == "folder-1"' "$FAKE/bw/items.json"
+}
+
+@test "keygen --repo stores in the folder the repository's manifest names, where sync looks" {
+  echo '[{"id":"folder-1","name":"Example releases"}]' >"$FAKE/bw/folders.json"
+  echo '[]' >"$FAKE/bw/items.json"
+  GH_SECRETS_BW_FOLDER="Release secrets" run_tool keygen example --repo "$REPO" --name "Example Person" --email person@example.com
+  echo "$output"
+  [[ $status == 0 ]]
+  jq -e '.[] | select(.name == "example signing key") | .folderId == "folder-1"' "$FAKE/bw/items.json"
+  [[ $(jq length "$FAKE/bw/folders.json") == 1 ]]
+}
+
+@test "keygen without --repo says which folder it used" {
+  echo '[]' >"$FAKE/bw/folders.json"
+  echo '[]' >"$FAKE/bw/items.json"
+  run_tool keygen example-three --name "Example Person" --email person@example.com
+  [[ $status == 0 && $output == *'no --repo, so the folder is "Release secrets"'* ]]
+}
+
+@test "keygen refuses a name or address with quote marks in it, as a user id is public for good" {
+  echo '[]' >"$FAKE/bw/items.json"
+  run_tool keygen example-four --name "'Example Person'" --email person@example.com
+  [[ $status == 1 && $output == *"has quote marks in it"* ]]
+  [[ $(jq length "$FAKE/bw/items.json") == 0 ]]
+  assert_temp_cleaned
 }
 
 @test "keygen refuses to replace a key Bitwarden already has" {

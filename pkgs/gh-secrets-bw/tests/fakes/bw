@@ -22,8 +22,12 @@ case "${1:-} ${2:-}" in
   jq -c --arg s "${4:-}" '[.[] | select(.name | contains($s))]' "$state/folders.json"
   ;;
 "list items")
-  # --folderid ID
-  jq -c --arg f "${4:-}" '[.[] | select(.folderId == $f)]' "$state/items.json"
+  # --folderid ID, or --search NAME
+  if [[ ${3:-} == --search ]]; then
+    jq -c --arg s "${4:-}" '[.[] | select(.name | contains($s))]' "$state/items.json"
+  else
+    jq -c --arg f "${4:-}" '[.[] | select(.folderId == $f)]' "$state/items.json"
+  fi
   ;;
 "generate "*)
   cat "$state/generate"

@@ -178,6 +178,7 @@
       # `nix flake check` runs each package's tests.
       checks = forAllSystems (system: {
         gh-secrets-bw = self.packages.${system}.gh-secrets-bw.tests;
+        gh-secrets-bw-wrapper = self.packages.${system}.gh-secrets-bw.wrapperTests;
       });
 
       # Dev shells for all systems

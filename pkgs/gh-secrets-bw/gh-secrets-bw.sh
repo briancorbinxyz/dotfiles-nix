@@ -6,15 +6,15 @@
 # an argument, an exported variable, a file left behind or the terminal; it goes to `gh secret
 # set` and `gpg` on stdin or a file descriptor.
 #
-#   gh-secrets-bw keygen <project> [--name N] [--email E] [--folder F]
+#   gh-secrets-bw keygen <project> [--repo R] [--name N] [--email E] [--folder F]
 #                                                   a signing key, into Bitwarden
 #   gh-secrets-bw check --repo OWNER/NAME [--ref R] what's wrong, and how to fix it (read only)
 #   gh-secrets-bw envs  --repo OWNER/NAME [--ref R] the environments, tag rule and reviewer
 #   gh-secrets-bw sync  --repo OWNER/NAME [--ref R] [--dry-run]
 #                                                   check, then set every secret and prove it
-#   gh-secrets-bw import-key <project> <fingerprint> [--folder F]
+#   gh-secrets-bw import-key <project> <fingerprint> [--repo R] [--folder F]
 #                                                   a key you already have, into Bitwarden
-#   gh-secrets-bw send-key <project> [--folder F]   the project's public key to the keyservers
+#   gh-secrets-bw send-key <project> [--repo R] [--folder F]   the project's public key to the keyservers
 #   gh-secrets-bw keyserver <fingerprint>           whether the keyservers have a key
 #
 # Each repository lists its secrets in .github/secrets.yml, read from GitHub (its default branch,
@@ -80,12 +80,12 @@ die() {
 usage() {
   cat >&2 <<EOF
 usage:
-  $PROG keygen <project> [--name N] [--email E] [--folder F]
+  $PROG keygen <project> [--repo R] [--name N] [--email E] [--folder F]
   $PROG check --repo OWNER/NAME [--ref R]
   $PROG envs  --repo OWNER/NAME [--ref R]
   $PROG sync  --repo OWNER/NAME [--ref R] [--dry-run]
-  $PROG import-key <project> <fingerprint> [--folder F]
-  $PROG send-key <project> [--folder F]
+  $PROG import-key <project> <fingerprint> [--repo R] [--folder F]
+  $PROG send-key <project> [--repo R] [--folder F]
   $PROG keyserver <fingerprint>
 EOF
   exit 2
@@ -332,6 +332,18 @@ declare -A FIELD_OF=()
 
 where() { printf '"%s" field %s' "$1" "$2"; }
 
+# folders_holding ITEM: the names of the other folders that hold an item named ITEM, quoted and
+# joined, or nothing. Only ids and names are read.
+folders_holding() {
+  local items folders
+  items=$(bw_ list items --search "$1" 2>/dev/null) || return 0
+  folders=$(bw_ list folders 2>/dev/null) || return 0
+  jq -rn --arg n "$1" --argjson items "$items" --argjson folders "$folders" '
+    [ $items[] | select(.name == $n) | .folderId as $f
+      | ([ $folders[] | select(.id == $f) | .name ] | first // "no folder") ]
+    | unique | map("\"" + . + "\"") | join(", ")'
+}
+
 # The value of one secret, checked as its type needs: VALUES gets it when it's sound.
 check_value() {
   local env=$1 name=$2 item=$3 field=$4 check=$5 value at
@@ -342,8 +354,15 @@ check_value() {
   case $RESOLVE_STATUS in
   ok) ;;
   missing-item)
-    fail "$env/$name: no item \"$item\" in Bitwarden's \"$FOLDER\" folder" \
-      "make it (or move it there), named exactly \"$item\"; the manifest's comments say what goes in it"
+    local elsewhere
+    elsewhere=$(folders_holding "$item")
+    if [[ -n $elsewhere ]]; then
+      fail "$env/$name: no item \"$item\" in Bitwarden's \"$FOLDER\" folder; it's in $elsewhere" \
+        "move it to \"$FOLDER\", the folder $REPO's .github/secrets.yml names"
+    else
+      fail "$env/$name: no item \"$item\" in Bitwarden's \"$FOLDER\" folder" \
+        "make it (or move it there), named exactly \"$item\"; the manifest's comments say what goes in it"
+    fi
     return
     ;;
   duplicate-item)
@@ -930,17 +949,36 @@ prove_and_store() {
   ok "saved in Bitwarden as \"$item\" (in \"$folder\"), read back and compared"
 }
 
+# key_folder REPO FOLDER: the folder a key command stores in, in KEY_FOLDER. --folder wins;
+# then the folder REPO's manifest names, so keygen and sync agree; then the default.
+KEY_FOLDER=
+key_folder() {
+  local repo=$1 folder=$2
+  if [[ -n $folder ]]; then
+    KEY_FOLDER=$folder
+  elif [[ -n $repo ]]; then
+    REPO=$repo
+    valid_repo "$REPO" || die "--repo $REPO isn't OWNER/NAME"
+    load_manifest || die "couldn't read the folder from $REPO's .github/secrets.yml (above)"
+    KEY_FOLDER=$(manifest --arg d "$DEFAULT_FOLDER" '.folder // $d')
+  else
+    KEY_FOLDER=$DEFAULT_FOLDER
+    note "no --repo, so the folder is \"$KEY_FOLDER\"; pass --repo OWNER/NAME to use the one its .github/secrets.yml names"
+  fi
+}
+
 cmd_keygen() {
   need_tools bw gpg gpgconf jq curl
-  local project='' email=${GH_SECRETS_BW_EMAIL:-} who=${GH_SECRETS_BW_NAME:-} folder=$DEFAULT_FOLDER
+  local project='' email=${GH_SECRETS_BW_EMAIL:-} who=${GH_SECRETS_BW_NAME:-} folder='' repo=''
   while (($#)); do
     case $1 in
-    --email | --name | --folder)
+    --email | --name | --folder | --repo)
       [[ $# -ge 2 ]] || usage
       case $1 in
       --email) email=$2 ;;
       --name) who=$2 ;;
       --folder) folder=$2 ;;
+      --repo) repo=$2 ;;
       esac
       shift 2
       ;;
@@ -958,6 +996,10 @@ cmd_keygen() {
     die "which address goes on the key? Pass --email ADDR (keys.openpgp.org mails it a link), or set GH_SECRETS_BW_EMAIL"
   [[ -n $who && $who != *[\<\>\(\)]* ]] ||
     die "whose key is it? Pass --name \"Your Name\", or set GH_SECRETS_BW_NAME"
+  [[ $who != *[\'\"]* && $email != *[\'\"]* ]] ||
+    die "the name or address has quote marks in it ($who <$email>): a key's user id is public for good, so fix the setting first"
+  key_folder "$repo" "$folder"
+  folder=$KEY_FOLDER
   local item="$project signing key" uid="$who ($project release signing) <$email>"
   say "A signing key for $project: $uid"
   key_item_slot "$item" "$folder"
@@ -1009,12 +1051,12 @@ cmd_keygen() {
 # isn't a terminal), and goes to gpg on a file descriptor.
 cmd_import_key() {
   need_tools bw gpg gpgconf jq
-  local project='' fpr='' folder=$DEFAULT_FOLDER
+  local project='' fpr='' folder='' repo=''
   while (($#)); do
     case $1 in
-    --folder)
+    --folder | --repo)
       [[ $# -ge 2 ]] || usage
-      folder=$2
+      if [[ $1 == --folder ]]; then folder=$2; else repo=$2; fi
       shift 2
       ;;
     -*) usage ;;
@@ -1026,6 +1068,8 @@ cmd_import_key() {
   done
   [[ -n $project && -n $fpr ]] || usage
   valid_project "$project" || die "$project isn't a project name (lower case, digits, dashes)"
+  key_folder "$repo" "$folder"
+  folder=$KEY_FOLDER
   fpr=${fpr#0x}
   fpr=${fpr^^}
   [[ $fpr =~ ^[0-9A-F]{40}$ ]] ||
@@ -1093,12 +1137,12 @@ bw_create_key_item() {
 
 cmd_send_key() {
   need_tools bw gpg gpgconf jq curl
-  local project='' folder=$DEFAULT_FOLDER item fpr pub email
+  local project='' folder='' repo='' item fpr pub email
   while (($#)); do
     case $1 in
-    --folder)
+    --folder | --repo)
       [[ $# -ge 2 ]] || usage
-      folder=$2
+      if [[ $1 == --folder ]]; then folder=$2; else repo=$2; fi
       shift 2
       ;;
     -*) usage ;;
@@ -1111,6 +1155,8 @@ cmd_send_key() {
   done
   [[ -n $project ]] || usage
   valid_project "$project" || die "$project isn't a project name"
+  key_folder "$repo" "$folder"
+  folder=$KEY_FOLDER
   item="$project signing key"
   FOLDER=$folder
   bw_ready || exit 1
