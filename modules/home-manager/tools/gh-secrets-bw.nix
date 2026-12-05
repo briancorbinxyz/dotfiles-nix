@@ -13,12 +13,10 @@
 let
   cfg = config.nominix.gh-secrets-bw;
   package = import ../../../pkgs/gh-secrets-bw { inherit pkgs; };
-  wrapped = pkgs.writeShellScriptBin "gh-secrets-bw" ''
-    export GH_SECRETS_BW_NAME="''${GH_SECRETS_BW_NAME:-${lib.escapeShellArg cfg.name}}"
-    export GH_SECRETS_BW_EMAIL="''${GH_SECRETS_BW_EMAIL:-${lib.escapeShellArg cfg.email}}"
-    export GH_SECRETS_BW_FOLDER="''${GH_SECRETS_BW_FOLDER:-${lib.escapeShellArg cfg.folder}}"
-    exec ${lib.getExe package} "$@"
-  '';
+  wrapped = import ../../../pkgs/gh-secrets-bw/wrap.nix {
+    inherit pkgs package;
+    inherit (cfg) name email folder;
+  };
 in
 {
   options.nominix.gh-secrets-bw = {

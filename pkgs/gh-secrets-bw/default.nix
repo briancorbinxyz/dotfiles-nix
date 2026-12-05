@@ -50,9 +50,33 @@ let
         bats src/tests
         touch $out
       '';
+  # The wrapper a home-manager module puts on PATH, around a stand-in that prints what it got:
+  # values with spaces and quote marks arrive as written, and the environment still wins.
+  wrapperTests =
+    let
+      stand-in = pkgs.writeShellScriptBin "gh-secrets-bw" ''
+        printf '%s|%s|%s\n' "$GH_SECRETS_BW_NAME" "$GH_SECRETS_BW_EMAIL" "$GH_SECRETS_BW_FOLDER"
+      '';
+      wrapped = import ./wrap.nix {
+        inherit pkgs;
+        package = stand-in;
+        name = "Ann O'Neil";
+        email = "ann@example.com";
+        folder = "Release secrets";
+      };
+    in
+    pkgs.runCommand "gh-secrets-bw-wrapper-tests" { } ''
+      got=$(${wrapped}/bin/gh-secrets-bw)
+      want="Ann O'Neil|ann@example.com|Release secrets"
+      [ "$got" = "$want" ] || { echo "defaults: got [$got], want [$want]"; exit 1; }
+      got=$(GH_SECRETS_BW_FOLDER="Tastic releases" ${wrapped}/bin/gh-secrets-bw)
+      want="Ann O'Neil|ann@example.com|Tastic releases"
+      [ "$got" = "$want" ] || { echo "override: got [$got], want [$want]"; exit 1; }
+      touch $out
+    '';
 in
 package.overrideAttrs (old: {
   passthru = (old.passthru or { }) // {
-    inherit tests;
+    inherit tests wrapperTests;
   };
 })

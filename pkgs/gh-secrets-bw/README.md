@@ -14,17 +14,20 @@ keys with no prompts, and proves each key works before saving it.
 bw login                                   # once
 export BW_SESSION="$(bw unlock --raw)"     # each shell
 
-gh-secrets-bw keygen my-project            # a signing key, into Bitwarden
+gh-secrets-bw keygen my-project --repo me/my-project   # a signing key, into the manifest's folder
 gh-secrets-bw envs  --repo me/my-project   # the environments, tag rule and reviewer
 gh-secrets-bw check --repo me/my-project   # read only: what's wrong, and what to sync
 gh-secrets-bw sync  --repo me/my-project   # check, then set, then prove it in CI
 ```
 
-The repository is always the `--repo` you give, never the folder you're in.
+The repository is always the `--repo` you give, never the folder you're in. Give `keygen`,
+`import-key` and `send-key` the `--repo` too: they then use the Bitwarden folder its manifest
+names, the one `check` and `sync` look in. `--folder` overrides it; with neither, they use
+`GH_SECRETS_BW_FOLDER` (default "Release secrets") and say so.
 
 ## What each command does
 
-- **`keygen <project> [--name N] [--email E] [--folder F]`** makes an RSA 4096 signing key in a
+- **`keygen <project> [--repo R] [--name N] [--email E] [--folder F]`** makes an RSA 4096 signing key in a
   temporary gpg home, so no other key can leak out and no prompt appears. The passphrase comes
   from `bw generate` and is never shown. Before saving anything, it imports the exported key
   into a second empty home and signs and verifies with it. It saves the item
@@ -49,11 +52,11 @@ The repository is always the `--repo` you give, never the folder you're in.
   secret's updated time moved. If the manifest names a check workflow, sync runs it and waits.
   The workflow runs on a throwaway tag, because environments let only tags deploy, and the tag is
   deleted afterwards.
-- **`import-key <project> <fingerprint>`** moves a key you already sign with from your own
+- **`import-key <project> <fingerprint> [--repo R]`** moves a key you already sign with from your own
   keyring into Bitwarden, as `keygen` would have stored it. It asks for the passphrase once,
   hidden, proves the key in an empty home, then saves and compares. It is the one command that
   reads your keyring, and it only exports from it.
-- **`send-key <project>`** sends a stored key's public half to both keyservers again.
+- **`send-key <project> [--repo R]`** sends a stored key's public half to both keyservers again.
 - **`keyserver <fingerprint>`** says whether each keyserver has a key.
 
 ## Settings
