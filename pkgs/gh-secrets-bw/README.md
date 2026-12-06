@@ -6,7 +6,8 @@ gpg export every key you have. A pasted token carries a trailing newline. Each o
 only when a release fails.
 
 `gh-secrets-bw` makes Bitwarden the only place a value is typed. It sets GitHub Actions
-environment secrets from Bitwarden, and only after every value has been checked: if anything is
+secrets from Bitwarden, an environment's or the repository's own, and only after every value has
+been checked: if anything is
 wrong, nothing reaches GitHub, and each problem says how to fix it. It also makes release signing
 keys with no prompts, and proves each key works before saving it.
 
@@ -36,7 +37,8 @@ names, the one `check` and `sync` look in. `--folder` overrides it; with neither
   publishes the key's name. Both temporary homes are wiped on every exit. It never reads or
   writes `~/.gnupg`.
 - **`check --repo R [--ref REF]`** reads `.github/secrets.yml` from R's default branch (or
-  REF), then checks the following, without changing anything:
+  REF), then checks the following, for environment and repository secrets alike, without
+  changing anything:
   - Bitwarden is unlocked and synced.
   - Every item and field exists, isn't empty, and has no stray whitespace.
   - Each value passes its check (below).
@@ -46,10 +48,12 @@ names, the one `check` and `sync` look in. `--folder` overrides it; with neither
   - It lists which secrets GitHub lacks or holds older than their Bitwarden item.
 - **`envs --repo R`** creates the environments, limits deployment to the tag pattern, and adds
   you as the required reviewer where the manifest asks for one. It keeps reviewers already set,
-  and is safe to run twice.
-- **`sync --repo R [--dry-run]`** runs `check` and stops on any problem, before anything is set.
-  It then sets each secret, giving `gh secret set` the value on stdin, and confirms that each
-  secret's updated time moved. If the manifest names a check workflow, sync runs it and waits.
+  and is safe to run twice. Repository secrets need no environment, so it leaves them alone.
+- **`sync --repo R [--dry-run]`** runs `check` and stops on any problem, before anything is set:
+  a problem in one environment stops the repository's secrets too, and the other way round.
+  It then sets each secret, giving `gh secret set` the value on stdin (`--env E` for an
+  environment's, nothing more for the repository's), and confirms that each secret's updated
+  time moved. If the manifest names a check workflow, sync runs it and waits.
   The workflow runs on a throwaway tag, because environments let only tags deploy, and the tag is
   deleted afterwards.
 - **`import-key <project> <fingerprint> [--repo R]`** moves a key you already sign with from your own
@@ -100,7 +104,31 @@ environments:
     required-reviewer: true      # envs adds you; check fails without one
     secrets:
       REGISTRY_TOKEN:       { item: Registry token,         field: token,      check: token }
+repository:                      # optional: the repository's own secrets, no environment
+  secrets:
+    PREVIEW_DEPLOY_TOKEN:   { item: pages.token,            field: token,      check: token }
 ```
+
+A manifest needs `environments:`, `repository:` or both. Output and errors call the repository's
+own secrets `repo`, as in `repo/PREVIEW_DEPLOY_TOKEN`, so no environment may be named `repo`
+beside a `repository:` block.
+
+### An environment, or the repository?
+
+A repository secret has no deployment rule in front of it. Every workflow run on a branch of
+the repository can read it, the default branch or any other, so anyone who can push a branch can
+read it. Pull requests from the repository's own branches get it; pull requests from forks don't
+(a `pull_request_target` workflow does, so don't check out a fork's code in one).
+
+- Put release credentials in an environment: signing keys, publishing tokens, anything only a
+  tag should reach. `envs` and `check` make sure only the manifest's tags may deploy there.
+- A repository secret is fine for what every branch needs anyway, such as the deploy token a
+  preview site uses on each pull request.
+
+`check` refuses a `pgp-key` or `unlocks-key` check in `repository:`. That isn't a warning
+because the tool already refuses an environment that a branch may deploy to, as a branch could
+reach its secrets; a repository secret is open to every branch, so a signing key there is the
+same mistake, made bigger.
 
 `field` is a custom field's name, or one of `notes`, `login.username` or `login.password`.
 Items are found by exact name in the folder. Every value must be non-empty and have no leading
@@ -168,7 +196,14 @@ real gpg. Each of these stops `sync` before any `gh secret set`:
 - a missing or open environment;
 - a missing reviewer;
 - a manifest for another repository;
-- a run with no `--repo` inside another repository's folder.
+- a run with no `--repo` inside another repository's folder;
+- a missing item or field, or stray whitespace, in a repository secret, and a problem in an
+  environment stopping the repository's secrets too;
+- a signing key in `repository:`, an environment named `repo` beside it, or a manifest with
+  neither block.
+
+Repository secrets are set without `--env`, from stdin, on their own or beside environments, and
+`check` says which are missing, older than their Bitwarden item, or not in the manifest.
 
 `keygen` runs for real in temporary homes, and the tests check that `~/.gnupg` is untouched and
 that no value reached a command line.

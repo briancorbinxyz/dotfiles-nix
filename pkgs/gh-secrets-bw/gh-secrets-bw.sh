@@ -10,6 +10,7 @@
 #                                                   a signing key, into Bitwarden
 #   gh-secrets-bw check --repo OWNER/NAME [--ref R] what's wrong, and how to fix it (read only)
 #   gh-secrets-bw envs  --repo OWNER/NAME [--ref R] the environments, tag rule and reviewer
+#                                                   (repository secrets need none)
 #   gh-secrets-bw sync  --repo OWNER/NAME [--ref R] [--dry-run]
 #                                                   check, then set every secret and prove it
 #   gh-secrets-bw import-key <project> <fingerprint> [--repo R] [--folder F]
@@ -20,8 +21,10 @@
 #                                                   revoke the project's key for good, so keygen can replace it
 #
 # Each repository lists its secrets in .github/secrets.yml, read from GitHub (its default branch,
-# or --ref): names and where Bitwarden keeps each value, never a value (README.md). The
-# repository is always the --repo given, never the folder this runs in.
+# or --ref): names and where Bitwarden keeps each value, never a value (README.md). Secrets go to
+# environments (`environments:`), or to the repository itself (`repository:`), which every
+# workflow on a branch of the repo can read. The repository is always the --repo given, never
+# the folder this runs in.
 #
 # Bitwarden: `bw login` once, then `export BW_SESSION="$(bw unlock --raw)"` in the shell that
 # runs this. Settings, each overridden by its flag: GH_SECRETS_BW_NAME and GH_SECRETS_BW_EMAIL,
@@ -265,7 +268,9 @@ REF=
 
 valid_repo() { [[ $1 =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; }
 
-# Each thing wrong with a manifest, one a line.
+# Each thing wrong with a manifest, one a line. The repository's own secrets are checked as an
+# environment's are, under the label repo; a signing key there is refused, as every branch of the
+# repo could read it, which check_env refuses for an environment too.
 readonly JQ_MANIFEST_ERRORS='
   def checks: ["pgp-key", "key-id", "unlocks-key", "token", "crates-token"];
   def secret_errors($env; $secrets):
@@ -277,13 +282,24 @@ readonly JQ_MANIFEST_ERRORS='
       (if (.check == "key-id" or .check == "unlocks-key")
           and ($secrets[.key // ""].check // "") != "pgp-key"
        then "\($env)/\($name) needs key: naming a pgp-key secret in \($env)" else empty end);
-  (if .repo != $repo then "its repo is \(.repo // "missing"), not \($repo)" else empty end),
-  (if (.environments | type) != "object" or (.environments | length) == 0
-   then "it lists no environments"
-   else .environments | to_entries[] | .key as $env | (.value.secrets // {}) as $s
-     | if ($s | type) != "object" or ($s | length) == 0 then "\($env) lists no secrets"
-       else secret_errors($env; $s) end
-   end)'
+  def block($label; $s):
+    if ($s | type) != "object" or ($s | length) == 0 then "\($label) lists no secrets"
+    else secret_errors($label; $s) end;
+  (.environments // {}) as $envs | .repository as $repo_block
+  | (if .repo != $repo then "its repo is \(.repo // "missing"), not \($repo)" else empty end),
+    (if ($envs | type) != "object" then "environments: isn'"'"'t a map of environment names"
+     elif ($envs | length) == 0 and $repo_block == null
+     then "it lists no environments and no repository secrets"
+     else $envs | to_entries[] | block(.key; .value.secrets // {}) end),
+    (if $repo_block == null then empty
+     elif ($repo_block | type) != "object" then "repository: needs secrets: under it"
+     else block("repo"; $repo_block.secrets // {}),
+       (($repo_block.secrets // {}) | if type == "object" then to_entries[] else empty end
+        | select(.value.check == "pgp-key" or .value.check == "unlocks-key")
+        | "repo/\(.key) has check \(.value.check): a signing key in repository secrets can be read by every workflow on every branch of the repo; put it in an environment only tags may deploy to"),
+       (if ($envs | type) == "object" and ($envs | has("repo"))
+        then "an environment named repo clashes with repository:, which check and sync call repo; rename the environment" else empty end)
+     end)'
 
 load_manifest() {
   local yaml path="repos/$REPO/contents/.github/secrets.yml" errors
@@ -316,11 +332,24 @@ load_manifest() {
 }
 
 manifest() { printf '%s' "$MANIFEST" | jq -r "$@"; }
-envs_of() { manifest '.environments | keys_unsorted[]'; }
-# env TAB name TAB item TAB field TAB check TAB key, one secret a line
+# The label the repository's own secrets go by; the manifest refuses an environment of that name.
+readonly REPO_SCOPE=repo
+envs_of() { manifest '(.environments // {}) | keys_unsorted[]'; }
+# Where secrets go: repo first, when the manifest has repository:, then each environment.
+scopes_of() {
+  manifest --arg r "$REPO_SCOPE" '(if .repository then $r else empty end), ((.environments // {}) | keys_unsorted[])'
+}
+is_repo_scope() { [[ $1 == "$REPO_SCOPE" && $(manifest '.repository != null') == true ]]; }
+# scope TAB name TAB item TAB field TAB check TAB key, one secret a line
 secrets_of() {
-  manifest --arg env "$1" '.environments[$env].secrets | to_entries[]
-    | [$env, .key, .value.item, .value.field, .value.check, (.value.key // "")] | @tsv'
+  manifest --arg env "$1" --arg r "$REPO_SCOPE" '
+    (if $env == $r and .repository then .repository.secrets else .environments[$env].secrets end)
+    | to_entries[] | [$env, .key, .value.item, .value.field, .value.check, (.value.key // "")] | @tsv'
+}
+# scope_flag SCOPE: the gh secret arguments that name it: --env ENV, or nothing for the repository.
+scope_flag() {
+  SCOPE_ARGS=()
+  is_repo_scope "$1" || SCOPE_ARGS=(--env "$1")
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -601,13 +630,15 @@ check_env() {
   fi
 }
 
-# secret_times ENV: "NAME updatedAt" lines, from GitHub.
+# secret_times SCOPE: "NAME updatedAt" lines, from GitHub: an environment's, or the repository's.
+SCOPE_ARGS=()
 secret_times() {
-  gh_ secret list --env "$1" --repo "$REPO" --json name,updatedAt |
+  scope_flag "$1"
+  gh_ secret list "${SCOPE_ARGS[@]}" --repo "$REPO" --json name,updatedAt |
     jq -r '.[] | "\(.name) \(.updatedAt)"'
 }
 
-# compare_secrets ENV: which of GitHub's secrets are missing, older than Bitwarden's item, or
+# compare_secrets SCOPE: which of GitHub's secrets are missing, older than Bitwarden's item, or
 # not in the manifest.
 compare_secrets() {
   local env=$1 times name item revision updated listed
@@ -617,6 +648,7 @@ compare_secrets() {
     return
   fi
   listed=$(secrets_of "$env" | cut -f2)
+  scope_flag "$env" # for the delete command below, as secret_times ran in a subshell
   while IFS=$'\t' read -r _ name item _ _ _; do
     updated=$(awk -v n="$name" '$1 == n { print $2 }' <<<"$times")
     revision=$(item_revision "$item")
@@ -631,7 +663,7 @@ compare_secrets() {
   while read -r name _; do
     [[ -n $name ]] || continue
     grep -qx "$name" <<<"$listed" ||
-      note "$env/$name is on GitHub but not in .github/secrets.yml: delete it if nothing uses it (gh secret delete $name --env $env --repo $REPO)"
+      note "$env/$name is on GitHub but not in .github/secrets.yml: delete it if nothing uses it (gh secret delete $name${SCOPE_ARGS[*]:+ ${SCOPE_ARGS[*]}} --repo $REPO)"
   done <<<"$times"
 }
 
@@ -680,7 +712,11 @@ run_check() {
   load_items "$FOLDER" || return 1
   check_names
   while read -r env; do
-    say "$env:"
+    if is_repo_scope "$env"; then
+      say "$env (repository secrets: every workflow on a branch of the repo can read them):"
+    else
+      say "$env:"
+    fi
     # Keys first, as the id and passphrase are checked against them.
     while IFS=$'\t' read -r _ name item field check key; do
       [[ $check == pgp-key ]] && check_value "$env" "$name" "$item" "$field" "$check"
@@ -699,9 +735,13 @@ run_check() {
     for k in "${!KEY_FPR[@]}"; do
       [[ $k == "$env/"* ]] && check_keyservers "${KEY_FPR[$k]}" "$k"
     done
-    check_env "$env"
+    if is_repo_scope "$env"; then
+      ENV_OK[$env]=1 # no deployment rules: it's the repository's
+    else
+      check_env "$env"
+    fi
     compare_secrets "$env"
-  done < <(envs_of)
+  done < <(scopes_of)
   ((PROBLEMS == 0))
 }
 
@@ -719,7 +759,7 @@ check_names() {
     dotted "$name" ||
       warn "item \"$name\": not lower case and dot separated" \
         "rename it \"$(dotted_like "$name")\" in Bitwarden, and in the manifest to match"
-  done < <(manifest '[.environments[].secrets[].item] | unique[]')
+  done < <(manifest '[((.environments // {})[].secrets[]), ((.repository.secrets // {})[]) | .item] | unique[]')
 }
 
 cmd_check() {
@@ -768,6 +808,7 @@ cmd_envs() {
     check_env "$env"
   done < <(envs_of)
   ((PROBLEMS == 0)) || exit 1
+  [[ -n $(envs_of) ]] || say "The manifest lists no environments: repository secrets need none."
   say "Done: each environment as .github/secrets.yml says."
 }
 
@@ -839,7 +880,7 @@ cmd_sync() {
       while IFS=$'\t' read -r _ name _ _ _ _; do
         say "  would set $env/$name from $(where "${ITEM_OF[$env/$name]}" "${FIELD_OF[$env/$name]}")"
       done < <(secrets_of "$env")
-    done < <(envs_of)
+    done < <(scopes_of)
     exit 0
   fi
   trap 'delete_check_tag; cleanup' EXIT
@@ -848,7 +889,8 @@ cmd_sync() {
     before=$(secret_times "$env")
     while IFS=$'\t' read -r _ name _ _ _ _; do
       [[ -n ${VALUES[$env/$name]+set} ]] || die "internal: $env/$name wasn't checked"
-      printf '%s' "${VALUES[$env/$name]}" | gh_ secret set "$name" --env "$env" --repo "$REPO" >/dev/null 2>&1 ||
+      scope_flag "$env"
+      printf '%s' "${VALUES[$env/$name]}" | gh_ secret set "$name" "${SCOPE_ARGS[@]}" --repo "$REPO" >/dev/null 2>&1 ||
         die "gh couldn't set $env/$name; the secrets before it are set. Fix gh (gh auth status) and sync again"
     done < <(secrets_of "$env")
     after=$(secret_times "$env")
@@ -856,14 +898,14 @@ cmd_sync() {
       was=$(awk -v n="$name" '$1 == n { print $2 }' <<<"$before")
       now=$(awk -v n="$name" '$1 == n { print $2 }' <<<"$after")
       if [[ -z $now ]]; then
-        fail "$env/$name: GitHub doesn't list it after setting it" "run sync again; if it's still missing, set it in Settings → Environments"
+        fail "$env/$name: GitHub doesn't list it after setting it" "run sync again; if it's still missing, set it in Settings → Secrets and variables → Actions"
       elif [[ $now == "$was" ]]; then
         fail "$env/$name: GitHub's updated time didn't move ($now)" "run sync again"
       else
         ok "$env/$name: set ($now)"
       fi
     done < <(secrets_of "$env")
-  done < <(envs_of)
+  done < <(scopes_of)
   ((PROBLEMS == 0)) || {
     say "$PROBLEMS secret(s) didn't take."
     exit 1

@@ -1,5 +1,6 @@
-# gh-secrets-bw: GitHub Actions environment secrets from Bitwarden. Takes only pkgs, so it can
-# move to a flake of its own unchanged. README.md says what it does and the manifest's form.
+# gh-secrets-bw: GitHub Actions secrets, an environment's or the repository's, from Bitwarden.
+# Takes only pkgs, so it can move to a flake of its own unchanged. README.md says what it does
+# and the manifest's form.
 { pkgs }:
 
 let
@@ -24,7 +25,7 @@ let
     excludeShellChecks = [ "SC2016" ];
     text = builtins.readFile ./gh-secrets-bw.sh;
     meta = {
-      description = "Set GitHub Actions environment secrets from Bitwarden, checked first";
+      description = "Set GitHub Actions secrets from Bitwarden, checked first";
       mainProgram = "gh-secrets-bw";
     };
   };
