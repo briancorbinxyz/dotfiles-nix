@@ -5,7 +5,7 @@
 #   env/<env>.json            an environment (absent: 404)
 #   policies/<env>.json       its deployment branch policies
 #   secrets/<env>/<NAME>      a secret's value, as `gh secret set` read it from stdin
-#   secrets/<env>/<NAME>.at   its updatedAt
+#   secrets/<env>/<NAME>.at   its updatedAt; <env> is @repo for a repository secret (no --env)
 #   workflows/<file>          a workflow that exists
 #   run-fails                 present: the dispatched run fails
 # Every call's arguments go to $FAKE/calls.log as "gh ARGS"; its stdin never does.
@@ -144,10 +144,11 @@ secret)
       ;;
     esac
   done
-  [[ -n $repo && -n $env ]] || {
-    echo "fake gh: secret without --repo and --env" >&2
+  [[ -n $repo ]] || {
+    echo "fake gh: secret without --repo" >&2
     exit 66
   }
+  env=${env:-@repo}
   dir=$FAKE/gh/$repo/secrets/$env
   case $sub in
   list)

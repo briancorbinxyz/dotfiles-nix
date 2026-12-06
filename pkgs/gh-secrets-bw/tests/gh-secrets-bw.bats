@@ -304,6 +304,140 @@ teardown() {
   [[ $output == *"release/SIGNING_KEY is on GitHub but not in .github/secrets.yml"* ]]
 }
 
+# --- repository secrets ------------------------------------------------------------------------
+
+@test "sync sets repository secrets beside the environments', values on stdin only" {
+  add_repo_block
+  run_tool sync --repo "$REPO"
+  echo "$output"
+  [[ $status == 0 ]]
+  local d=$FAKE/gh/$REPO/secrets/@repo
+  [[ $(cat "$d/DEPLOY_TOKEN") == "$DEPLOY_TOKEN" ]]
+  [[ $(cat "$d/DEPLOY_ACCOUNT_ID") == "$DEPLOY_ACCOUNT" ]]
+  [[ $(wc -c <"$d/DEPLOY_TOKEN" | tr -d ' ') == "${#DEPLOY_TOKEN}" ]]
+  [[ $(grep -c "^set $REPO @repo " "$FAKE/sets.log") == 2 ]]
+  [[ $(grep -c "^set $REPO stage " "$FAKE/sets.log") == 5 ]]
+  [[ $(grep -c "^set $REPO release " "$FAKE/sets.log") == 4 ]]
+  # The repository's are set without --env, and nothing of theirs reaches an environment.
+  grep -qx "gh secret set DEPLOY_TOKEN --repo $REPO" "$FAKE/calls.log"
+  [[ ! -e $FAKE/gh/$REPO/secrets/stage/DEPLOY_TOKEN ]]
+  [[ $output == *"ok    repo/DEPLOY_TOKEN: set ("* ]]
+  assert_no_value_in_argv
+  assert_temp_cleaned
+  assert_gnupg_untouched
+}
+
+@test "a manifest with only repository secrets checks, syncs and needs no environment" {
+  repo_only_manifest
+  run_tool check --repo "$REPO"
+  echo "$output"
+  [[ $status == 0 ]]
+  [[ $output == *"repo (repository secrets"* ]]
+  [[ $output == *"sync  repo/DEPLOY_TOKEN: not on GitHub yet"* ]]
+  ! grep -q environments "$FAKE/calls.log"
+  run_tool sync --repo "$REPO" --dry-run
+  [[ $status == 0 && $output == *'would set repo/DEPLOY_ACCOUNT_ID from "pages.deploy.token" field account-id'* ]]
+  refute_secret_set
+  run_tool sync --repo "$REPO"
+  echo "$output"
+  [[ $status == 0 ]]
+  [[ $(cat "$FAKE/gh/$REPO/secrets/@repo/DEPLOY_ACCOUNT_ID") == "$DEPLOY_ACCOUNT" ]]
+  [[ $(wc -l <"$FAKE/sets.log" | tr -d ' ') == 2 ]]
+  ! grep -q -- '--env' "$FAKE/calls.log"
+  assert_no_value_in_argv
+  run_tool envs --repo "$REPO"
+  [[ $status == 0 && $output == *"lists no environments: repository secrets need none"* ]]
+}
+
+@test "stops: a missing repository item, before any secret, repository's or environment's" {
+  add_repo_block
+  jq 'map(select(.name != "pages.deploy.token"))' "$FAKE/bw/items.json" >"$FAKE/bw/x" && mv "$FAKE/bw/x" "$FAKE/bw/items.json"
+  run_tool sync --repo "$REPO"
+  [[ $status == 1 ]]
+  [[ $output == *'repo/DEPLOY_TOKEN: no item "pages.deploy.token"'* ]]
+  [[ $output == *"nothing was set on GitHub"* ]]
+  refute_secret_set
+}
+
+@test "stops: a missing repository field" {
+  add_repo_block
+  jq 'map(if .name == "pages.deploy.token" then .fields = [.fields[] | select(.name != "account-id")] else . end)' \
+    "$FAKE/bw/items.json" >"$FAKE/bw/x" && mv "$FAKE/bw/x" "$FAKE/bw/items.json"
+  run_tool sync --repo "$REPO"
+  [[ $status == 1 ]]
+  [[ $output == *'repo/DEPLOY_ACCOUNT_ID ("pages.deploy.token" field account-id): the item has no such field'* ]]
+  refute_secret_set
+}
+
+@test "stops: an environment's missing field stops the repository's secrets too" {
+  add_repo_block
+  jq 'map(if .name == "plugin.portal.key" then .fields = [.fields[] | select(.name != "secret")] else . end)' \
+    "$FAKE/bw/items.json" >"$FAKE/bw/x" && mv "$FAKE/bw/x" "$FAKE/bw/items.json"
+  run_tool sync --repo "$REPO"
+  [[ $status == 1 ]]
+  [[ $output == *"ok    repo/DEPLOY_TOKEN: set, one line"* ]]
+  [[ $output == *'release/PORTAL_SECRET ("plugin.portal.key" field secret): the item has no such field'* ]]
+  refute_secret_set
+}
+
+@test "stops: a repository secret with stray whitespace" {
+  repo_only_manifest
+  set_field "pages.deploy.token" token "$DEPLOY_TOKEN"$'\n'
+  run_tool sync --repo "$REPO"
+  [[ $status == 1 && $output == *"repo/DEPLOY_TOKEN"*"begins or ends with a space or a newline"* ]]
+  refute_secret_set
+  set_field "pages.deploy.token" token " $DEPLOY_TOKEN"
+  run_tool sync --repo "$REPO"
+  [[ $status == 1 && $output == *"begins or ends with a space or a newline"* ]]
+  refute_secret_set
+}
+
+@test "check says which repository secrets are older than their Bitwarden item, and which are extra" {
+  repo_only_manifest
+  local d=$FAKE/gh/$REPO/secrets/@repo
+  mkdir -p "$d"
+  echo 2025-06-01T00:00:00Z >"$d/DEPLOY_TOKEN.at"
+  echo 2026-06-01T00:00:00Z >"$d/DEPLOY_ACCOUNT_ID.at"
+  echo 2026-06-01T00:00:00Z >"$d/OLD_TOKEN.at"
+  run_tool check --repo "$REPO"
+  echo "$output"
+  [[ $status == 0 ]]
+  [[ $output == *"sync  repo/DEPLOY_TOKEN: GitHub's (2025-06-01T00:00:00Z) is older than \"pages.deploy.token\""* ]]
+  [[ $output == *"ok    repo/DEPLOY_ACCOUNT_ID: on GitHub"* ]]
+  [[ $output == *"repo/OLD_TOKEN is on GitHub but not in .github/secrets.yml"*"(gh secret delete OLD_TOKEN --repo $REPO)"* ]]
+  [[ $output == *"Ready: 1 secret(s) to set"* ]]
+}
+
+@test "stops: a signing key in repository secrets, which every branch could read" {
+  printf 'repository:\n  secrets:\n    SIGNING_KEY: { item: example.signing.key, field: notes, check: pgp-key }\n    SIGNING_KEY_PASSWORD: { item: example.signing.key, field: passphrase, check: unlocks-key, key: SIGNING_KEY }\n' \
+    >>"$FAKE/gh/$REPO/secrets.yml"
+  run_tool sync --repo "$REPO"
+  echo "$output"
+  [[ $status == 1 ]]
+  [[ $output == *"repo/SIGNING_KEY has check pgp-key: a signing key in repository secrets"* ]]
+  [[ $output == *"repo/SIGNING_KEY_PASSWORD has check unlocks-key"* ]]
+  [[ $output == *"put it in an environment only tags may deploy to"* ]]
+  refute_secret_set
+}
+
+@test "stops: an environment named repo beside repository:" {
+  add_repo_block
+  sed -i.bak 's/^  stage:/  repo:/' "$FAKE/gh/$REPO/secrets.yml"
+  run_tool sync --repo "$REPO"
+  [[ $status == 1 && $output == *"an environment named repo clashes with repository:"* ]]
+  refute_secret_set
+}
+
+@test "stops: a manifest with neither environments nor repository secrets" {
+  printf 'repo: %s\nfolder: example.releases\n' "$REPO" >"$FAKE/gh/$REPO/secrets.yml"
+  run_tool sync --repo "$REPO"
+  [[ $status == 1 && $output == *"it lists no environments and no repository secrets"* ]]
+  printf 'repo: %s\nrepository:\n  secrets: {}\n' "$REPO" >"$FAKE/gh/$REPO/secrets.yml"
+  run_tool sync --repo "$REPO"
+  [[ $status == 1 && $output == *"repo lists no secrets"* ]]
+  refute_secret_set
+}
+
 # --- envs --------------------------------------------------------------------------------------
 
 @test "envs makes missing environments, the tag rule and the reviewer, and is idempotent" {

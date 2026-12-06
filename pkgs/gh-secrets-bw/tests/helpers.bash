@@ -10,6 +10,8 @@ CENTRAL_USER=central-user-token
 CENTRAL_PASS=central-password-token-0123
 PORTAL_KEY=portal-key-0123
 PORTAL_SECRET=portal-secret-4567
+DEPLOY_TOKEN=deploy-token-0123456789
+DEPLOY_ACCOUNT=deploy-account-abcdef
 
 # One key for the whole file, as making keys is slow.
 make_fixture_key() {
@@ -51,7 +53,7 @@ setup_fakes() {
   printf 'GeneratedPassphrase0123456789abcdefABCDE' >"$FAKE/bw/generate"
   jq -n --rawfile key "$BATS_FILE_TMPDIR/key.asc" --rawfile rev "$BATS_FILE_TMPDIR/rev" --arg pass "$PASS" --arg fpr "$FIXTURE_FPR" \
     --arg short "$FIXTURE_SHORT" --arg cu "$CENTRAL_USER" --arg cp "$CENTRAL_PASS" \
-    --arg pk "$PORTAL_KEY" --arg ps "$PORTAL_SECRET" '
+    --arg pk "$PORTAL_KEY" --arg ps "$PORTAL_SECRET" --arg dt "$DEPLOY_TOKEN" --arg da "$DEPLOY_ACCOUNT" '
     def f($n; $v): {name: $n, value: $v, type: 1};
     [ { id: "i1", folderId: "folder-1", type: 2, name: "example.signing.key",
         notes: ($key | rtrimstr("\n")), revisionDate: "2026-01-01T00:00:00.000Z",
@@ -60,7 +62,9 @@ setup_fakes() {
       { id: "i2", folderId: "folder-1", type: 2, name: "central.token",
         revisionDate: "2026-01-01T00:00:00.000Z", fields: [f("username"; $cu), f("password"; $cp)] },
       { id: "i3", folderId: "folder-1", type: 2, name: "plugin.portal.key",
-        revisionDate: "2026-01-01T00:00:00.000Z", fields: [f("key"; $pk), f("secret"; $ps)] } ]' \
+        revisionDate: "2026-01-01T00:00:00.000Z", fields: [f("key"; $pk), f("secret"; $ps)] },
+      { id: "i4", folderId: "folder-1", type: 2, name: "pages.deploy.token",
+        revisionDate: "2026-01-01T00:00:00.000Z", fields: [f("token"; $dt), f("account-id"; $da)] } ]' \
     >"$FAKE/bw/items.json"
 
   # GitHub: the repository, its manifest and both environments as they should be.
@@ -104,6 +108,21 @@ EOF
     echo '{"branch_policies":[{"id":1,"name":"v*","type":"tag"}]}' >"$dir/policies/$env.json"
   done
   touch "$dir/workflows/secrets-check.yml"
+}
+
+# The repository's own secrets, a preview's deploy token: added to the manifest beside its
+# environments, or (repo_only_manifest) in place of them.
+REPO_BLOCK='repository:
+  secrets:
+    DEPLOY_TOKEN: { item: pages.deploy.token, field: token, check: token }
+    DEPLOY_ACCOUNT_ID: { item: pages.deploy.token, field: account-id, check: token }'
+
+add_repo_block() {
+  printf '%s\n' "$REPO_BLOCK" >>"$FAKE/gh/$REPO/secrets.yml"
+}
+
+repo_only_manifest() {
+  printf 'repo: %s\nfolder: example.releases\n%s\n' "$REPO" "$REPO_BLOCK" >"$FAKE/gh/$REPO/secrets.yml"
 }
 
 # set_field ITEM FIELD VALUE: changes the fake vault. VALUE may hold newlines.
@@ -152,7 +171,8 @@ assert_gnupg_untouched() {
 # No value ever in a command line: none of them appears in any call's arguments.
 assert_no_value_in_argv() {
   local v
-  for v in "$PASS" "$CENTRAL_USER" "$CENTRAL_PASS" "$PORTAL_KEY" "$PORTAL_SECRET" "PGP PRIVATE KEY" GeneratedPassphrase; do
+  for v in "$PASS" "$CENTRAL_USER" "$CENTRAL_PASS" "$PORTAL_KEY" "$PORTAL_SECRET" "$DEPLOY_TOKEN" "$DEPLOY_ACCOUNT" \
+    "PGP PRIVATE KEY" GeneratedPassphrase; do
     if grep -qF -- "$v" "$FAKE/calls.log"; then
       echo "a value reached a command line: $v" >&2
       return 1
