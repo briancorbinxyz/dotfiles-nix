@@ -281,7 +281,7 @@ dotfiles-nix/
 ## What's Managed
 
 ### Via Nix (all platforms)
-- Shell tools: atuin, bat, fd, fzf, git, gh, jq, lsd, pay-respects, ripgrep, tmux, yq, zoxide
+- Shell tools: atuin, bat, fd, fzf, git, gh, glab, jq, lsd, pay-respects, ripgrep, tmux, yq, zoxide
 - Development: grpcurl, httpie, websocat, hyperfine, bitwarden-cli
 - Editor: Neovim with LSP dependencies
 

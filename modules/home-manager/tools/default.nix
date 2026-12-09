@@ -15,6 +15,7 @@
     ./direnv.nix
     ./fzf.nix
     ./gh-secrets-bw.nix
+    ./glab.nix
     ./gradle.nix
     ./lean.nix
     ./tlaplus.nix
