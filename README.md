@@ -179,7 +179,7 @@ Worth knowing:
 
 #### From opencode
 
-`modules/home-manager/tools/opencode.nix` registers the server as an OpenAI-compatible provider on every host, deriving the URL, model id and context size from `nominix.llama` so client and server cannot drift. It is added as a *choice*, not the default — pick it with `/models` in opencode, or set `model = "llama/qwen3.6-35b"` in that module to make it the default.
+`modules/home-manager/tools/opencode.nix` registers the server as an OpenAI-compatible provider on every host, deriving the URL, model id and context size from `nominix.llama` so client and server cannot drift. It is added as a *choice*, not the default — pick it with `/models` in opencode, or set `model = "llama/qwen4-35b-a3b"` in that module to make it the default.
 
 The key cannot live in `config.json` (a world-readable store symlink), so the provider reads `{env:LLAMA_API_KEY}`. Add it on each client to the env file zsh already sources:
 
@@ -209,7 +209,7 @@ Worth knowing:
 - **It reuses `LLAMA_API_KEY`** (set up as above), falling back to `~/.config/nominix/llama-api-key` so it also works on the server host. The wrapper warns but still starts when neither is present.
 - **`ANTHROPIC_AUTH_TOKEN`, not `ANTHROPIC_API_KEY`** — it is sent as `Authorization: Bearer`, which is what `--api-key-file` checks. It outranks a stored claude.ai login, so the subscription session is left intact and simply unused here; Claude Code prints a one-line notice that connectors are disabled because of it.
 - **The context window is pinned** to `nominix.llama.contextSize`. Claude Code does not recognise the model name and would otherwise assume 200k — more than the server's `-c`, so auto-compact would hold off past the point `llama-server` can accept the prompt. It still logs a harmless `unrecognized_model` line.
-- **Expect it to be slow and token-hungry.** Qwen3.6 is a reasoning model: a single trivial tool call cost ~830 output tokens of thinking. Claude Code is tool-driven throughout, so every step pays that overhead, and the first request after idle also waits for the model to wake.
+- **Expect it to be slow and token-hungry.** Qwen4 can spend output tokens on reasoning before a tool call. Claude Code is tool-driven throughout, so every step pays that overhead, and the first request after idle also waits for the model to wake.
 
 ### Lean 4
 

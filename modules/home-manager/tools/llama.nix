@@ -193,13 +193,13 @@ in
 
     model = lib.mkOption {
       type = lib.types.str;
-      default = "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q5_K_S";
+      default = "ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M";
       description = "Hugging Face repo[:quant] passed to -hf, downloaded at run time.";
     };
 
     alias = lib.mkOption {
       type = lib.types.str;
-      default = "qwen3.6-35b";
+      default = "qwen4-35b-a3b";
       description = "Model name the server reports to API clients.";
     };
 
